@@ -55,19 +55,13 @@ final class ReplyBrowserUITests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
-        // xcodebuild に渡した TEST_RUNNER_SCREENSHOT_DIR が、テストのプロセスでは SCREENSHOT_DIR として読める。
-        if let directory = ProcessInfo.processInfo.environment["SCREENSHOT_DIR"] {
-            let url = URL(fileURLWithPath: directory, isDirectory: true)
-            try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-            try? screenshot.pngRepresentation.write(to: url.appendingPathComponent("\(name).png"))
-        }
     }
 
     func testAnswerCopiedByThePageIsSentAsAReplyFileAndClosingWritesAMarker() throws {
         let page = try makePage(title: "Which plan")
         let app = launch(opening: page)
 
-        XCTAssertTrue(app.staticTexts["Which plan"].waitForExistence(timeout: 20), "サイドバーにページの題が出る")
+        XCTAssertTrue(app.outlines.staticTexts["Which plan"].waitForExistence(timeout: 20), "サイドバーにページの題が出る")
         let copy = app.webViews.buttons["Copy response"]
         XCTAssertTrue(copy.waitForExistence(timeout: 20))
         copy.click()
@@ -109,7 +103,7 @@ final class ReplyBrowserUITests: XCTestCase {
         wait(for: [expectation(for: sent, evaluatedWith: app.staticTexts[AccessibilityID.replyCount])], timeout: 10)
         XCTAssertEqual(files(in: directory, containing: ".reply-").count, 1)
         XCTAssertEqual(files(in: directory, containing: ".closed-").count, 0, "送信だけでは閉じた印を作らない")
-        XCTAssertTrue(app.staticTexts["Second question"].exists)
+        XCTAssertTrue(app.outlines.staticTexts["Second question"].exists, "送信の後もタブが一覧に残る")
 
         app.buttons[AccessibilityID.closeTabButton].click()
 
@@ -129,7 +123,7 @@ final class ReplyBrowserUITests: XCTestCase {
 
         let second = launch(opening: nil)
 
-        XCTAssertTrue(second.staticTexts["Kept question"].waitForExistence(timeout: 20))
+        XCTAssertTrue(second.outlines.staticTexts["Kept question"].waitForExistence(timeout: 20))
         let restored = second.textViews[AccessibilityID.replyEditor]
         XCTAssertTrue(restored.waitForExistence(timeout: 10))
         XCTAssertEqual(restored.value as? String, "unsent draft")
@@ -167,7 +161,7 @@ final class ReplyBrowserUITests: XCTestCase {
         try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: page)
         let app = launch(opening: page)
 
-        let respond = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Respond")).firstMatch
+        let respond = app.webViews.buttons.matching(NSPredicate(format: "title BEGINSWITH %@ OR label BEGINSWITH %@", "Respond", "Respond")).firstMatch
         XCTAssertTrue(respond.waitForExistence(timeout: 30))
         respond.click()
         let copy = app.webViews.buttons["Copy response"]

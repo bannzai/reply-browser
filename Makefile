@@ -7,7 +7,6 @@ BUILD_DIR := build
 MARKETING_VERSION ?= 0.1.0
 
 # UI テストのプロセスへ渡す環境変数 (xcodebuild は TEST_RUNNER_ を外した名前で渡す)。
-export TEST_RUNNER_SCREENSHOT_DIR
 export TEST_RUNNER_FIXTURES_DIR
 export TEST_RUNNER_HTML_PLAN_PAGE
 

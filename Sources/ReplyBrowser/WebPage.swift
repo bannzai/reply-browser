@@ -42,6 +42,7 @@ struct WebPage: NSViewRepresentable {
         configuration.userContentController.add(context.coordinator, name: Self.messageName)
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
+        context.coordinator.observeTitle(of: webView)
         webView.loadFileURL(tab.fileURL, allowingReadAccessTo: tab.fileURL.deletingLastPathComponent())
         return webView
     }
@@ -62,6 +63,8 @@ struct WebPage: NSViewRepresentable {
         private let tabID: QuestionTab.ID
         private let model: AppModel
         var reloadCount: Int
+        /// ページの題の変化の監視。Coordinator が解放されると監視も終わる。
+        private var titleObservation: NSKeyValueObservation?
 
         init(tabID: QuestionTab.ID, model: AppModel, reloadCount: Int) {
             self.tabID = tabID
@@ -76,9 +79,13 @@ struct WebPage: NSViewRepresentable {
             model.receiveCopiedText(text, for: tabID)
         }
 
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            if let title = webView.title {
-                model.setTitle(title, for: tabID)
+        /// ページの題 (`<title>`) が決まった時・変わった時に、タブの題へ写す。
+        func observeTitle(of webView: WKWebView) {
+            titleObservation = webView.observe(\.title, options: [.initial, .new]) { [weak self] webView, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let title = webView.title else { return }
+                    self.model.setTitle(title, for: self.tabID)
+                }
             }
         }
 
