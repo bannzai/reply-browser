@@ -1,0 +1,97 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+/// 質問ページ 1 つを表示する WKWebView。
+struct WebPage: NSViewRepresentable {
+    let tab: QuestionTab
+    /// 増えるたびにページを読み直す (同じファイルを開き直した時)。
+    let reloadCount: Int
+    let model: AppModel
+
+    /// ページから受け取るメッセージの名前 (`window.webkit.messageHandlers.<名前>`)。
+    static let messageName = "replyBrowser"
+
+    /// ページがクリップボードへ文を書く呼び出し (`navigator.clipboard.writeText`) を、アプリへの通知に置き換えるスクリプト。
+    ///
+    /// html-plan の「Copy response」のように、答えをクリップボードへ書くページの答えを返信欄へ入れるために使う。
+    /// `file://` のページは WKWebView では安全なコンテキストでなく `navigator.clipboard` が無いことがあるため、
+    /// 無い時は代わりのオブジェクトを置く (出典: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API の
+    /// 「Secure context」)。アプリは受けた文を OS のクリップボードにも書くため、ページの外へ貼ることもできる。
+    static let clipboardHook = """
+    (() => {
+      const post = (text) => window.webkit.messageHandlers.\(messageName).postMessage(String(text));
+      const writeText = (text) => { post(text); return Promise.resolve(); };
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText = writeText;
+      } else {
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      }
+    })();
+    """
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(tabID: tab.id, model: model, reloadCount: reloadCount)
+    }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: Self.clipboardHook, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
+        configuration.userContentController.add(context.coordinator, name: Self.messageName)
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = context.coordinator
+        webView.loadFileURL(tab.fileURL, allowingReadAccessTo: tab.fileURL.deletingLastPathComponent())
+        return webView
+    }
+
+    func updateNSView(_ webView: WKWebView, context: Context) {
+        if context.coordinator.reloadCount != reloadCount {
+            context.coordinator.reloadCount = reloadCount
+            webView.reload()
+        }
+    }
+
+    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: messageName)
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        private let tabID: QuestionTab.ID
+        private let model: AppModel
+        var reloadCount: Int
+
+        init(tabID: QuestionTab.ID, model: AppModel, reloadCount: Int) {
+            self.tabID = tabID
+            self.model = model
+            self.reloadCount = reloadCount
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard let text = message.body as? String else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            model.receiveCopiedText(text, for: tabID)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if let title = webView.title {
+                model.setTitle(title, for: tabID)
+            }
+        }
+
+        /// ページの中のリンクのうち、Web のページへのリンクは既定のブラウザで開く (質問ページを別のページで置き換えないため)。
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+            if navigationAction.navigationType == .linkActivated,
+               let url = navigationAction.request.url,
+               let scheme = url.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
+                NSWorkspace.shared.open(url)
+                return .cancel
+            }
+            return .allow
+        }
+    }
+}

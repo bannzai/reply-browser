@@ -1,0 +1,70 @@
+import XCTest
+@testable import ReplyBrowser
+
+final class ReplyFilesTests: XCTestCase {
+    private var directory: URL!
+    private var html: URL!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        html = directory.appendingPathComponent("question.html")
+        try Data("<title>q</title>".utf8).write(to: html)
+    }
+
+    override func tearDownWithError() throws {
+        try FileManager.default.removeItem(at: directory)
+    }
+
+    func testTimestampIsSortableLocalTimeWithMilliseconds() throws {
+        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        // 2026-12-09 01:02:03.500 UTC (ミリ秒は 2 進数で正確に表せる値にする)
+        let date = Date(timeIntervalSince1970: 1_796_778_123.5)
+        XCTAssertEqual(ReplyFiles.timestamp(date, timeZone: tokyo), "20261209-100203-500")
+    }
+
+    func testWriteReplyCreatesFileNextToHTMLWithTheReplyAsContent() throws {
+        let now = Date(timeIntervalSince1970: 1_796_778_123.5)
+        let url = try ReplyFiles.writeReply("案 A にします\n理由: 速い", for: html, now: now)
+
+        XCTAssertEqual(url.deletingLastPathComponent().standardizedFileURL.path, directory.standardizedFileURL.path)
+        XCTAssertEqual(url.lastPathComponent, "question.reply-\(ReplyFiles.timestamp(now)).txt")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "案 A にします\n理由: 速い")
+    }
+
+    func testRepliesAtTheSameInstantAreBothKept() throws {
+        let now = Date(timeIntervalSince1970: 1_796_778_123.5)
+        let first = try ReplyFiles.writeReply("1 件目", for: html, now: now)
+        let second = try ReplyFiles.writeReply("2 件目", for: html, now: now)
+
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(try String(contentsOf: first, encoding: .utf8), "1 件目")
+        XCTAssertEqual(try String(contentsOf: second, encoding: .utf8), "2 件目")
+        XCTAssertEqual(ReplyFiles.files(.reply, for: html).count, 2)
+    }
+
+    func testFilesReturnsOnlyTheKindOfThePageInTimeOrder() throws {
+        let other = directory.appendingPathComponent("question2.html")
+        try Data().write(to: other)
+        let late = try ReplyFiles.writeReply("後", for: html, now: Date(timeIntervalSince1970: 2_000))
+        let early = try ReplyFiles.writeReply("先", for: html, now: Date(timeIntervalSince1970: 1_000))
+        try ReplyFiles.writeReply("別のページ", for: other, now: Date(timeIntervalSince1970: 1_500))
+        let marker = try ReplyFiles.writeClosedMarker(for: html, now: Date(timeIntervalSince1970: 3_000))
+
+        XCTAssertEqual(ReplyFiles.files(.reply, for: html), [early, late])
+        XCTAssertEqual(ReplyFiles.files(.closed, for: html), [marker])
+    }
+
+    func testClosedMarkerIsEmpty() throws {
+        let marker = try ReplyFiles.writeClosedMarker(for: html, now: Date(timeIntervalSince1970: 1_000))
+
+        XCTAssertTrue(marker.lastPathComponent.hasPrefix("question.closed-"))
+        XCTAssertEqual(try Data(contentsOf: marker).count, 0)
+    }
+
+    func testWriteReplyThrowsWhenTheDirectoryIsGone() throws {
+        let missing = directory.appendingPathComponent("missing/question.html")
+
+        XCTAssertThrowsError(try ReplyFiles.writeReply("返信", for: missing))
+    }
+}

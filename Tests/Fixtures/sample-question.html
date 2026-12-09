@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>通知の既定の時刻をどちらにするか</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f5f1; --card: #ffffff; --text: #1d1d1f; --sub: #6b6b70; --line: #dddcd6;
+  --accent: #1f5fbf; --accent-soft: #e6eefb; --mark: #9a5b00; --mark-soft: #fbefd9;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1c1e; --card: #262628; --text: #f2f2f4; --sub: #a0a0a6; --line: #3a3a3d;
+    --accent: #7fb0ff; --accent-soft: #23344f; --mark: #f0b860; --mark-soft: #3d3220;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.7 -apple-system, "Hiragino Sans", "Yu Gothic UI", sans-serif;
+}
+main { max-width: 780px; margin: 0 auto; padding: 32px 24px 120px; }
+.origin { color: var(--sub); font-size: 13px; margin: 0 0 6px; }
+h1 { font-size: 24px; line-height: 1.4; margin: 0 0 16px; }
+.summary { margin: 0 0 32px; padding: 14px 18px 14px 38px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.summary li { margin: 2px 0; }
+.question { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 22px 24px; margin: 0 0 20px; }
+.question.unanswered { border-left: 4px solid var(--mark); padding-left: 21px; }
+.number { color: var(--sub); font-size: 13px; margin: 0 0 4px; }
+h2 { font-size: 18px; line-height: 1.5; margin: 0 0 16px; }
+h3 { font-size: 13px; color: var(--sub); margin: 18px 0 4px; font-weight: 600; }
+p { margin: 0 0 8px; }
+code { font: 13px/1.5 ui-monospace, Menlo, monospace; background: var(--bg); padding: 1px 5px; border-radius: 4px; }
+.options { display: grid; gap: 8px; margin: 8px 0 0; }
+.option { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.option:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.option input { margin-top: 5px; accent-color: var(--accent); }
+.option b { font-weight: 600; }
+.option small { display: block; color: var(--sub); font-size: 13px; }
+.badge { display: inline-block; margin-left: 8px; padding: 0 8px; border-radius: 10px; background: var(--mark-soft); color: var(--mark); font-size: 12px; font-weight: 600; }
+textarea { width: 100%; min-height: 64px; margin-top: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; resize: vertical; }
+footer { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line); }
+footer div { max-width: 780px; margin: 0 auto; padding: 12px 24px; display: flex; align-items: center; gap: 16px; }
+#progress { color: var(--sub); font-size: 13px; }
+#notice { flex: 1; color: var(--sub); font-size: 13px; }
+button { font: inherit; font-weight: 600; padding: 8px 18px; border: 0; border-radius: 8px; background: var(--accent); color: var(--card); cursor: pointer; }
+</style>
+</head>
+<body>
+<main>
+<p class="origin">example/sample-app の issue #12 (tmux window: issue-12)</p>
+<h1>通知の既定の時刻をどちらにするか</h1>
+<ol class="summary">
+<li>通知の既定の時刻を 朝 8 時と 夜 21 時のどちらにするかを決めてほしい</li>
+<li>提案は 朝 8 時 (利用の記録では朝に開く人が多いため)</li>
+<li>決まれば そのまま実装に進む</li>
+</ol>
+<section class="question">
+<p class="number">質問 1 / 2</p>
+<h2>通知の既定の時刻をどちらにしますか</h2>
+<h3>背景</h3>
+<p>今は通知の時刻を利用者が自分で選ぶまで 通知が届きません。</p>
+<p>既定の時刻を入れると 設定を開かない利用者にも届くようになります。<code>defaultNotificationHour</code> の値を決める必要があります。</p>
+<h3>提案</h3>
+<p>朝 8 時を推します。直近 30 日の記録では アプリを開く時刻は 7〜9 時が最も多いためです。</p>
+<h3>選択肢</h3>
+<div class="options">
+<label class="option"><input type="radio" name="q0" value="朝 8 時"><span><b>朝 8 時</b><span class="badge">提案</span><small>朝に開く利用者が多い</small></span></label>
+<label class="option"><input type="radio" name="q0" value="夜 21 時"><span><b>夜 21 時</b><small>1 日の終わりに振り返る使い方に合う</small></span></label>
+</div>
+<h3>補足・選択肢に無い答え</h3>
+<textarea aria-label="質問 1 の補足"></textarea>
+</section>
+<section class="question">
+<p class="number">質問 2 / 2</p>
+<h2>既定の時刻を 既存の利用者にも当てますか</h2>
+<h3>背景</h3>
+<p>既に通知の時刻を選んでいない利用者が 全体の 4 割います。</p>
+<h3>提案</h3>
+<p>新しい利用者だけに当てることを推します。既存の利用者に 急に通知が届き始めるのを避けるためです。</p>
+<h3>選択肢</h3>
+<div class="options">
+<label class="option"><input type="radio" name="q1" value="新しい利用者だけ"><span><b>新しい利用者だけ</b><span class="badge">提案</span></span></label>
+<label class="option"><input type="radio" name="q1" value="既存の利用者にも当てる"><span><b>既存の利用者にも当てる</b><small>次の起動の時に 1 度だけ案内を出す</small></span></label>
+</div>
+<h3>補足・選択肢に無い答え</h3>
+<textarea aria-label="質問 2 の補足"></textarea>
+</section>
+</main>
+<footer><div>
+<span id="progress"></span>
+<span id="notice"></span>
+<button id="respond" type="button">回答を返信欄へ入れる</button>
+</div></footer>
+<script type="application/json" id="question-data">{"title": "通知の既定の時刻をどちらにするか", "summary": ["通知の既定の時刻を 朝 8 時と 夜 21 時のどちらにするかを決めてほしい", "提案は 朝 8 時 (利用の記録では朝に開く人が多いため)", "決まれば そのまま実装に進む"], "origin": "example/sample-app の issue #12 (tmux window: issue-12)", "questions": [{"question": "通知の既定の時刻をどちらにしますか", "background": "今は通知の時刻を利用者が自分で選ぶまで 通知が届きません。\n\n既定の時刻を入れると 設定を開かない利用者にも届くようになります。`defaultNotificationHour` の値を決める必要があります。", "proposal": "朝 8 時を推します。直近 30 日の記録では アプリを開く時刻は 7〜9 時が最も多いためです。", "options": [{"label": "朝 8 時", "description": "朝に開く利用者が多い"}, {"label": "夜 21 時", "description": "1 日の終わりに振り返る使い方に合う"}], "recommended": "朝 8 時"}, {"question": "既定の時刻を 既存の利用者にも当てますか", "background": "既に通知の時刻を選んでいない利用者が 全体の 4 割います。", "proposal": "新しい利用者だけに当てることを推します。既存の利用者に 急に通知が届き始めるのを避けるためです。", "options": [{"label": "新しい利用者だけ", "description": ""}, {"label": "既存の利用者にも当てる", "description": "次の起動の時に 1 度だけ案内を出す"}], "recommended": "新しい利用者だけ"}]}</script>
+<script>
+const data = JSON.parse(document.getElementById('question-data').textContent);
+const storageKey = 'owner-question:' + location.pathname;
+const cards = [...document.querySelectorAll('.question')];
+const picked = (card) => card.querySelector('input[type=radio]:checked');
+const note = (card) => card.querySelector('textarea').value.trim();
+const answered = (card) => Boolean(picked(card)) || note(card) !== '';
+
+function refresh() {
+  cards.forEach((card) => card.classList.toggle('unanswered', !answered(card)));
+  const count = cards.filter(answered).length;
+  document.getElementById('progress').textContent = '回答 ' + count + ' / ' + cards.length;
+  const state = cards.map((card) => ({ picked: picked(card) ? picked(card).value : null, note: card.querySelector('textarea').value }));
+  try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch {}
+}
+
+function buildResponse() {
+  const lines = ['# 回答: ' + data.title, ''];
+  cards.forEach((card, index) => {
+    lines.push((index + 1) + '. ' + data.questions[index].question);
+    lines.push('   → ' + (picked(card) ? picked(card).value : '(選択肢は選んでいない)'));
+    if (note(card) !== '') {
+      lines.push('   補足: ' + note(card).split('\n').join('\n   '));
+    }
+  });
+  return lines.join('\n') + '\n';
+}
+
+try {
+  const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+  if (Array.isArray(saved)) {
+    cards.forEach((card, index) => {
+      const state = saved[index];
+      if (!state) return;
+      card.querySelectorAll('input[type=radio]').forEach((input) => { input.checked = input.value === state.picked; });
+      card.querySelector('textarea').value = state.note || '';
+    });
+  }
+} catch {}
+
+document.addEventListener('input', refresh);
+document.getElementById('respond').addEventListener('click', async () => {
+  const notice = document.getElementById('notice');
+  try {
+    await navigator.clipboard.writeText(buildResponse());
+    notice.textContent = '回答をまとめました。Reply Browser では返信欄に入っています (ブラウザではクリップボードにあります)';
+  } catch (error) {
+    notice.textContent = '回答をまとめられませんでした: ' + error;
+  }
+});
+refresh();
+</script>
+</body>
+</html>

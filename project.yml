@@ -1,0 +1,57 @@
+name: ReplyBrowser
+options:
+  bundleIdPrefix: com.github.bannzai
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+targets:
+  ReplyBrowser:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/ReplyBrowser
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.github.bannzai.ReplyBrowser
+        INFOPLIST_FILE: Sources/ReplyBrowser/Info.plist
+        ENABLE_HARDENED_RUNTIME: NO
+        ENABLE_APP_SANDBOX: NO
+  ReplyBrowserTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - Tests/ReplyBrowserTests
+    dependencies:
+      - target: ReplyBrowser
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+  ReplyBrowserUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - Tests/ReplyBrowserUITests
+    dependencies:
+      - target: ReplyBrowser
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  ReplyBrowser:
+    build:
+      targets:
+        ReplyBrowser: all
+    test:
+      targets:
+        - ReplyBrowserTests
+        - ReplyBrowserUITests

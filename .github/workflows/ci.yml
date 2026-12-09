@@ -1,0 +1,51 @@
+name: CI
+
+# dispatch-before-merge: paths-ignore=\.md$
+# macOS の runner で UI テストを流すため、PR の push では動かさない。マージの前に PR の head で手動起動して確かめる。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: XcodeGen を用意する
+        run: which xcodegen || brew install xcodegen
+      - name: html-plan の見本のページを用意する
+        run: |
+          git clone --depth 1 https://github.com/anthropics/claude-plugins-community.git "$RUNNER_TEMP/plugins"
+          skill="$RUNNER_TEMP/plugins/html-plan/skills/html-plan"
+          mkdir -p "$RUNNER_TEMP/html-plan"
+          cp "$skill/examples/scheduled-send.html" "$RUNNER_TEMP/html-plan/plan.html"
+          node "$skill/runtime/pack.mjs" "$RUNNER_TEMP/html-plan/plan.html" || true
+          test -f "$RUNNER_TEMP/html-plan/plan.packed.html"
+      - name: テストを実行する
+        run: |
+          make test \
+            TEST_RUNNER_SCREENSHOT_DIR="$RUNNER_TEMP/screenshots" \
+            TEST_RUNNER_FIXTURES_DIR="$GITHUB_WORKSPACE/Tests/Fixtures" \
+            TEST_RUNNER_HTML_PLAN_PAGE="$RUNNER_TEMP/html-plan/plan.packed.html"
+      - name: 画面の画像を残す
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: warn
+      - name: テスト結果を残す
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-result
+          path: build/DerivedData/Logs/Test
