@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   test:
+    # private の間は macOS の runner を使わない (分あたりの費用が Linux の 10 倍のため)
+    if: ${{ !github.event.repository.private }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -33,19 +35,21 @@ jobs:
       - name: テストを実行する
         run: |
           make test \
-            TEST_RUNNER_SCREENSHOT_DIR="$RUNNER_TEMP/screenshots" \
             TEST_RUNNER_FIXTURES_DIR="$GITHUB_WORKSPACE/Tests/Fixtures" \
             TEST_RUNNER_HTML_PLAN_PAGE="$RUNNER_TEMP/html-plan/plan.packed.html"
-      - name: 画面の画像を残す
+      - name: テストが残した画面の画像を取り出す
+        if: always()
+        run: |
+          result="$(find build/DerivedData/Logs/Test -maxdepth 1 -name '*.xcresult' | head -n 1)"
+          mkdir -p "$RUNNER_TEMP/attachments"
+          xcrun xcresulttool export attachments --path "$result" --output-path "$RUNNER_TEMP/attachments"
+      - name: 画面の画像と失敗した時の記録を残す
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: screenshots
-          path: ${{ runner.temp }}/screenshots
+          name: attachments
+          path: |
+            ${{ runner.temp }}/attachments/*.png
+            ${{ runner.temp }}/attachments/*.txt
+            ${{ runner.temp }}/attachments/manifest.json
           if-no-files-found: warn
-      - name: テスト結果を残す
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-result
-          path: build/DerivedData/Logs/Test
