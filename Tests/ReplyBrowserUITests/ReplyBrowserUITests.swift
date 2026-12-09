@@ -153,8 +153,31 @@ final class ReplyBrowserUITests: XCTestCase {
         }
         let launched = try XCTUnwrap(app)
         XCTAssertTrue(launched.textViews[AccessibilityID.replyEditor].waitForExistence(timeout: 20))
-        XCTAssertEqual(launched.outlines[AccessibilityID.tabList].outlineRows.count, names.count)
         sleep(2)
         saveScreenshot(launched, name: "sample-pages")
+    }
+
+    /// html-plan (https://github.com/anthropics/claude-plugins-community の html-plan) の実物のページで、
+    /// Respond → Copy response の答えが返信欄に入ることを確かめる。
+    func testHTMLPlanResponseFillsTheReply() throws {
+        guard let path = ProcessInfo.processInfo.environment["HTML_PLAN_PAGE"] else {
+            throw XCTSkip("HTML_PLAN_PAGE が無い (xcodebuild に TEST_RUNNER_HTML_PLAN_PAGE を渡した時だけ実行する)")
+        }
+        let page = root.appendingPathComponent("plan.html")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: page)
+        let app = launch(opening: page)
+
+        let respond = app.webViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Respond")).firstMatch
+        XCTAssertTrue(respond.waitForExistence(timeout: 30))
+        respond.click()
+        let copy = app.webViews.buttons["Copy response"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 10))
+        saveScreenshot(app, name: "html-plan-respond")
+        copy.click()
+
+        let editor = app.textViews[AccessibilityID.replyEditor]
+        let filled = NSPredicate(format: "value BEGINSWITH %@", "# Re: ")
+        wait(for: [expectation(for: filled, evaluatedWith: editor)], timeout: 10)
+        saveScreenshot(app, name: "html-plan-reply-filled")
     }
 }

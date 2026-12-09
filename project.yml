@@ -41,6 +41,7 @@ targets:
     platform: macOS
     sources:
       - Tests/ReplyBrowserUITests
+      - Sources/ReplyBrowser/AccessibilityID.swift
     dependencies:
       - target: ReplyBrowser
     settings:
