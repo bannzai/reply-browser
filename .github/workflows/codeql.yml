@@ -42,13 +42,15 @@ jobs:
             runner: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # CodeQL の init より前に置く。init の後は brew が Rosetta 2 の下で動いて失敗する
+      # (失敗した run: https://github.com/bannzai/reply-browser/actions/runs/49092603334 )
+      - name: XcodeGen を用意する
+        if: matrix.build-mode == 'manual'
+        run: which xcodegen || brew install xcodegen
       - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-      - name: XcodeGen を用意する
-        if: matrix.build-mode == 'manual'
-        run: which xcodegen || brew install xcodegen
       - name: アプリをビルドする
         if: matrix.build-mode == 'manual'
         run: make build
