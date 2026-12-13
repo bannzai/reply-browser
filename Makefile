@@ -10,10 +10,15 @@ MARKETING_VERSION ?= 0.1.0
 export TEST_RUNNER_FIXTURES_DIR
 export TEST_RUNNER_HTML_PLAN_PAGE
 
-.PHONY: project test release
+.PHONY: project build test release
 
 project:
 	xcodegen generate
+
+# テストを含めずにアプリだけをビルドする (CodeQL の解析が使う)。
+build: project
+	xcodebuild build -project $(PROJECT) -scheme $(SCHEME) -destination 'platform=macOS' \
+		-derivedDataPath $(BUILD_DIR)/DerivedData
 
 test: project
 	xcodebuild test -project $(PROJECT) -scheme $(SCHEME) -destination 'platform=macOS' \

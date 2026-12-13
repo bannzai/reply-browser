@@ -1,0 +1,59 @@
+name: CodeQL
+
+# GitHub の default setup は Swift の自動ビルドに失敗する (Xcode のプロジェクトを XcodeGen で生成する構成のため、
+# リポジトリにプロジェクトファイルが無い。失敗した run: https://github.com/bannzai/reply-browser/actions/runs/49032914700 )。
+# プロジェクトを生成してからビルドする手順をここに書き、default setup の代わりに使う。
+# macOS の runner を使うため、CI と同じく PR の push では動かさない。
+on:
+  push:
+    branches: [main]
+  schedule:
+    # 週 1 回。コードが変わらなくても、CodeQL の新しい検査を main に当てるため (default setup の定期実行と同じ頻度)
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    # private の間は macOS の runner を使わない (分あたりの費用が Linux の 10 倍のため)。
+    # 起動の種類によって payload に値が無い時は実行しない側に倒すため、public と一致する時だけ実行する
+    if: ${{ github.event.repository.visibility == 'public' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: swift
+            build-mode: manual
+            runner: macos-15
+          - language: actions
+            build-mode: none
+            runner: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # CodeQL の init より前に置く。init の後は brew が Rosetta 2 の下で動いて失敗する
+      # (失敗した run: https://github.com/bannzai/reply-browser/actions/runs/49092603334 )
+      - name: XcodeGen を用意する
+        if: matrix.build-mode == 'manual'
+        run: which xcodegen || brew install xcodegen
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      - name: アプリをビルドする
+        if: matrix.build-mode == 'manual'
+        run: make build
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: "/language:${{ matrix.language }}"
