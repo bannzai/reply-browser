@@ -1,0 +1,56 @@
+name: CodeQL
+
+# GitHub の default setup は Swift の自動ビルドに失敗する (Xcode のプロジェクトを XcodeGen で生成する構成のため、
+# リポジトリにプロジェクトファイルが無い。失敗した run: https://github.com/bannzai/reply-browser/actions/runs/49032914700 )。
+# プロジェクトを生成してからビルドする手順をここに書き、default setup の代わりに使う。
+# macOS の runner を使うため、CI と同じく PR の push では動かさない。
+on:
+  push:
+    branches: [main]
+  schedule:
+    # 週 1 回。コードが変わらなくても、CodeQL の新しい検査を main に当てるため (default setup の定期実行と同じ頻度)
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    # private の間は macOS の runner を使わない (分あたりの費用が Linux の 10 倍のため)
+    if: ${{ !github.event.repository.private }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: swift
+            build-mode: manual
+            runner: macos-15
+          - language: actions
+            build-mode: none
+            runner: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      - name: XcodeGen を用意する
+        if: matrix.build-mode == 'manual'
+        run: which xcodegen || brew install xcodegen
+      - name: アプリをビルドする
+        if: matrix.build-mode == 'manual'
+        run: make build
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
