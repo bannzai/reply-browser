@@ -6,7 +6,7 @@ name: CodeQL
 # macOS の runner を使うため、CI と同じく PR の push では動かさない。
 on:
   push:
-    branches: [main, add-codeql-swift]
+    branches: [main]
   schedule:
     # 週 1 回。コードが変わらなくても、CodeQL の新しい検査を main に当てるため (default setup の定期実行と同じ頻度)
     - cron: "23 3 * * 1"
