@@ -57,6 +57,53 @@ final class ReplyBrowserUITests: XCTestCase {
         add(attachment)
     }
 
+    /// `open -a <アプリ> <HTML>` で、起動中のアプリにページを開かせる (agent が質問のページを開く時と同じ経路)。
+    private func openInRunningApp(_ page: URL) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        // UI テストのコードは ReplyBrowserUITests-Runner.app の中で動き、テスト対象のアプリは同じディレクトリにビルドされる。
+        process.arguments = ["-a", Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("ReplyBrowser.app").path, page.path]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, "open が失敗した")
+    }
+
+    /// アプリの、画面に出ている window の数。最小化した window と閉じた window は数えない。
+    private func onscreenWindowCount() -> Int {
+        guard let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.github.bannzai.ReplyBrowser").first else {
+            return 0
+        }
+        return (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).filter { window in
+            (window[kCGWindowOwnerPID as String] as? pid_t) == running.processIdentifier
+                && (window[kCGWindowLayer as String] as? Int) == 0
+                // タイトルバーだけの細い window を数えない (アプリの window の最小の高さは 600)。
+                && ((window[kCGWindowBounds as String] as? [String: CGFloat])?["Height"] ?? 0) >= 300
+        }.count
+    }
+
+    /// condition が true を返すまで timeout 秒まで待つ。返さなければ description を添えてテストを失敗にする。
+    private func waitUntil(_ description: String, timeout: TimeInterval = 15, _ condition: @escaping () -> Bool) {
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)], timeout: timeout),
+            .completed,
+            description
+        )
+    }
+
+    /// ほかのアプリを前面に出し、テスト対象のアプリを背面にする。
+    private func putAnotherAppInFront(of app: XCUIApplication) {
+        XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 15), "Finder を前面に出すと、アプリは背面になる")
+    }
+
+    /// 開いたページのタブが選ばれた window が、画面の前面に出ていることを確かめる。
+    private func assertWindowIsInFront(of app: XCUIApplication, showing title: String) {
+        waitUntil("window が画面に出ている") { self.onscreenWindowCount() == 1 }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), "アプリが前面になる")
+        XCTAssertTrue(app.outlines.staticTexts[title].waitForExistence(timeout: 15), "開いたページがサイドバーに並ぶ")
+        waitUntil("開いたページのタブが選ばれている (window の題がページの題になる)") { app.windows.firstMatch.title == title }
+    }
+
     func testAnswerCopiedByThePageIsSentAsAReplyFileAndClosingWritesAMarker() throws {
         let page = try makePage(title: "Which plan")
         let app = launch(opening: page)
@@ -128,6 +175,44 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertTrue(restored.waitForExistence(timeout: 10))
         XCTAssertEqual(restored.value as? String, "unsent draft")
         XCTAssertEqual(files(in: page.deletingLastPathComponent(), containing: ".closed-").count, 0, "終了ではタブを閉じた扱いにしない")
+    }
+
+    func testOpeningAPageWhileAnotherAppIsInFrontBringsTheWindowToFront() throws {
+        continueAfterFailure = true
+        let app = launch(opening: try makePage(title: "First question"))
+        XCTAssertTrue(app.outlines.staticTexts["First question"].waitForExistence(timeout: 20))
+        putAnotherAppInFront(of: app)
+
+        try openInRunningApp(try makePage(title: "Arrived in background"))
+
+        assertWindowIsInFront(of: app, showing: "Arrived in background")
+        saveScreenshot(app, name: "opened-while-in-background")
+    }
+
+    func testOpeningAPageWhileTheWindowIsMinimizedBringsTheWindowBack() throws {
+        continueAfterFailure = true
+        let app = launch(opening: try makePage(title: "First question"))
+        XCTAssertTrue(app.outlines.staticTexts["First question"].waitForExistence(timeout: 20))
+        app.windows.firstMatch.buttons[XCUIIdentifierMinimizeWindow].click()
+        waitUntil("最小化すると window が画面から消える") { self.onscreenWindowCount() == 0 }
+        putAnotherAppInFront(of: app)
+
+        try openInRunningApp(try makePage(title: "Arrived while minimized"))
+
+        assertWindowIsInFront(of: app, showing: "Arrived while minimized")
+    }
+
+    func testOpeningAPageAfterTheWindowWasClosedShowsTheWindowAgain() throws {
+        continueAfterFailure = true
+        let app = launch(opening: try makePage(title: "First question"))
+        XCTAssertTrue(app.outlines.staticTexts["First question"].waitForExistence(timeout: 20))
+        app.windows.firstMatch.buttons[XCUIIdentifierCloseWindow].click()
+        waitUntil("閉じると window が画面から消える") { self.onscreenWindowCount() == 0 }
+        putAnotherAppInFront(of: app)
+
+        try openInRunningApp(try makePage(title: "Arrived after close"))
+
+        assertWindowIsInFront(of: app, showing: "Arrived after close")
     }
 
     /// 見た目の確認用: リポジトリに置いた見本のページを開いた画面を保存する。
