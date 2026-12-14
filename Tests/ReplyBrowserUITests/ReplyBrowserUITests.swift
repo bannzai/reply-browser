@@ -130,6 +130,99 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertEqual(files(in: page.deletingLastPathComponent(), containing: ".closed-").count, 0, "終了ではタブを閉じた扱いにしない")
     }
 
+    /// ページの中のボタンを押して、キー入力の先をページ (WKWebView) にする。答えは返信欄に入る。
+    private func focusPageByCopyingTheAnswer(_ app: XCUIApplication) {
+        let copy = app.webViews.buttons["Copy response"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 20))
+        copy.click()
+        wait(
+            for: [expectation(for: NSPredicate(format: "value CONTAINS %@", "answer from page"), evaluatedWith: app.textViews[AccessibilityID.replyEditor])],
+            timeout: 10
+        )
+    }
+
+    /// 返信のファイルが count 個になるまで待つ。
+    private func waitForReplies(_ count: Int, in directory: URL) {
+        wait(
+            for: [expectation(for: NSPredicate { _, _ in self.files(in: directory, containing: ".reply-").count == count }, evaluatedWith: nil)],
+            timeout: 10
+        )
+    }
+
+    func testCommandReturnSendsTheReplyWhileTheReplyFieldHasFocus() throws {
+        let page = try makePage(title: "Typed answer")
+        let app = launch(opening: page)
+        let directory = page.deletingLastPathComponent()
+
+        let editor = app.textViews[AccessibilityID.replyEditor]
+        XCTAssertTrue(editor.waitForExistence(timeout: 20))
+        editor.click()
+        editor.typeText("typed reply")
+        app.typeKey(.return, modifierFlags: .command)
+
+        waitForReplies(1, in: directory)
+        XCTAssertEqual(try String(contentsOf: try XCTUnwrap(files(in: directory, containing: ".reply-").first), encoding: .utf8), "typed reply")
+        XCTAssertEqual(files(in: directory, containing: ".closed-").count, 0, "⌘↩ は送信だけで、タブを閉じない")
+    }
+
+    func testCommandReturnSendsTheReplyWhileThePageHasFocus() throws {
+        let page = try makePage(title: "Answer picked in the page")
+        let app = launch(opening: page)
+        let directory = page.deletingLastPathComponent()
+
+        focusPageByCopyingTheAnswer(app)
+        app.typeKey(.return, modifierFlags: .command)
+
+        waitForReplies(1, in: directory)
+        XCTAssertEqual(try String(contentsOf: try XCTUnwrap(files(in: directory, containing: ".reply-").first), encoding: .utf8), "answer from page")
+    }
+
+    /// 選んでいるタブの題はウインドウの題に出る。
+    private func assertSelectedTab(_ title: String, in app: XCUIApplication, _ message: String) {
+        XCTAssertTrue(app.windows.matching(NSPredicate(format: "title == %@", title)).firstMatch.waitForExistence(timeout: 10), message)
+    }
+
+    /// 2 つのページを開いた状態のアプリを返す。選んでいるのは後に開いた "Second tab"。
+    private func launchWithTwoTabs() throws -> XCUIApplication {
+        let first = launch(opening: try makePage(title: "First tab"))
+        XCTAssertTrue(first.outlines.staticTexts["First tab"].waitForExistence(timeout: 20))
+        first.terminate()
+        let app = launch(opening: try makePage(title: "Second tab"))
+        XCTAssertTrue(app.outlines.staticTexts["First tab"].waitForExistence(timeout: 20))
+        assertSelectedTab("Second tab", in: app, "後に開いたページが選ばれている")
+        return app
+    }
+
+    func testShiftCommandBracketsMoveBetweenTabsWhileThePageHasFocus() throws {
+        let app = try launchWithTwoTabs()
+        focusPageByCopyingTheAnswer(app)
+
+        app.typeKey("[", modifierFlags: [.command, .shift])
+        assertSelectedTab("First tab", in: app, "⇧⌘[ で前のタブへ移る")
+
+        app.typeKey("]", modifierFlags: [.command, .shift])
+        assertSelectedTab("Second tab", in: app, "⇧⌘] で次のタブへ移る")
+
+        app.typeKey("]", modifierFlags: [.command, .shift])
+        assertSelectedTab("First tab", in: app, "最後のタブの次は先頭のタブ")
+    }
+
+    func testShiftCommandBracketsMoveBetweenTabsWhileTheReplyFieldHasFocus() throws {
+        let app = try launchWithTwoTabs()
+        let editor = app.textViews[AccessibilityID.replyEditor]
+        XCTAssertTrue(editor.waitForExistence(timeout: 20))
+        editor.click()
+        editor.typeText("draft of the second tab")
+
+        app.typeKey("[", modifierFlags: [.command, .shift])
+        assertSelectedTab("First tab", in: app, "⇧⌘[ で前のタブへ移る")
+        XCTAssertEqual(app.textViews[AccessibilityID.replyEditor].value as? String, "", "移った先のタブの返信欄が出る")
+
+        app.typeKey("]", modifierFlags: [.command, .shift])
+        assertSelectedTab("Second tab", in: app, "⇧⌘] で次のタブへ移る")
+        XCTAssertEqual(app.textViews[AccessibilityID.replyEditor].value as? String, "draft of the second tab", "書きかけの返信は残る")
+    }
+
     /// 見た目の確認用: リポジトリに置いた見本のページを開いた画面を保存する。
     func testScreenshotOfSamplePages() throws {
         guard let fixtures = ProcessInfo.processInfo.environment["FIXTURES_DIR"] else {

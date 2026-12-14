@@ -68,6 +68,12 @@ struct ReplyBrowserApp: App {
                 Button("開く…") { delegate.chooseFiles() }
                     .keyboardShortcut("o")
             }
+            CommandMenu("質問") {
+                Button("前の質問") { delegate.model.selectTab(offsetBy: -1) }
+                    .keyboardShortcut("[", modifiers: [.command, .shift])
+                Button("次の質問") { delegate.model.selectTab(offsetBy: 1) }
+                    .keyboardShortcut("]", modifiers: [.command, .shift])
+            }
         }
     }
 }
