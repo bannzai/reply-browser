@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+@testable import ReplyBrowser
 
 /// 起動中のアプリに `open -a` でページを開かせた時に、質問のウインドウが画面の前面に出ることを確かめる。
 /// このテストはアプリのプロセスの中で動くため、`open -a` の宛先はテストを載せているアプリ自身になる。
@@ -10,10 +11,16 @@ final class QuestionWindowTests: XCTestCase {
     /// テストが作るページを置くディレクトリ。
     private var root: URL!
 
+    /// テストが作るページの置き場所を作り、質問のウインドウが画面に出ている状態にする (前のテストがウインドウを最小化した・
+    /// 閉じたままで終わっていても、出ている状態から始める)。タブの保存先がテスト用に差し替わっていなければ、テストを始めずに失敗にする
+    /// (このテストはアプリのプロセスの中で動くため、差し替わっていないと、開いたタブを利用者の保存先に書く)。
     override func setUpWithError() throws {
+        _ = try XCTUnwrap(
+            UserDefaults.standard.string(forKey: LaunchOption.stateDirectory).flatMap { $0.hasPrefix("/") ? $0 : nil },
+            "タブの保存先がテスト用の絶対パスに差し替わっていない (project.yml の test の commandLineArguments)"
+        )
         root = FileManager.default.temporaryDirectory.appendingPathComponent("QuestionWindowTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        // 前のテストがウインドウを最小化した・閉じたままで終わっても、ウインドウが出ている状態から始める。
         for window in NSApp.windows where window.canBecomeMain {
             if window.isMiniaturized {
                 window.deminiaturize(nil)
@@ -23,6 +30,7 @@ final class QuestionWindowTests: XCTestCase {
         waitUntil("テストの始まりに、質問のウインドウが画面に出ている") { !self.shownQuestionWindows().isEmpty }
     }
 
+    /// テストが作ったページの置き場所を消す。
     override func tearDownWithError() throws {
         try? FileManager.default.removeItem(at: root)
     }
@@ -59,6 +67,11 @@ final class QuestionWindowTests: XCTestCase {
         try process.run()
         // open はこのアプリにイベントを送るため、終わるのを run loop を止めずに待つ。
         waitUntil("open が終わる") { !process.isRunning }
+        // Process は、終わっていないプロセスの terminationStatus を読むと例外を投げる。
+        guard !process.isRunning else {
+            process.terminate()
+            return
+        }
         XCTAssertEqual(process.terminationStatus, 0, "open が失敗した")
     }
 
@@ -71,6 +84,7 @@ final class QuestionWindowTests: XCTestCase {
         }
     }
 
+    /// ほかのアプリ (Finder) が前面にある時にページを受け取ると、質問のウインドウが前面に出る。
     func testOpeningAPageWhileAnotherAppIsInFrontBringsTheWindowToFront() throws {
         try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first, "Finder が動いている").activate()
         waitUntil("Finder を前面に出すと、アプリは前面でなくなる") { !NSApp.isActive }
@@ -80,6 +94,7 @@ final class QuestionWindowTests: XCTestCase {
         assertQuestionWindowIsInFront(showing: "Arrived in background")
     }
 
+    /// ウインドウを最小化している時にページを受け取ると、最小化が戻って前面に出る。
     func testOpeningAPageWhileTheWindowIsMinimizedBringsTheWindowBack() throws {
         try XCTUnwrap(shownQuestionWindows().first).miniaturize(nil)
         waitUntil("ウインドウを最小化すると、画面に出ているウインドウが無くなる") { self.shownQuestionWindows().isEmpty }
@@ -89,6 +104,20 @@ final class QuestionWindowTests: XCTestCase {
         assertQuestionWindowIsInFront(showing: "Arrived while minimized")
     }
 
+    /// 既に開いているページをもう一度受け取った時 (タブは増えない) も、最小化したウインドウが戻って前面に出る。
+    func testOpeningAnAlreadyOpenPageWhileTheWindowIsMinimizedBringsTheWindowBack() throws {
+        let page = try makePage(title: "Arrived twice")
+        try openWithLaunchServices(page)
+        assertQuestionWindowIsInFront(showing: "Arrived twice")
+        try XCTUnwrap(shownQuestionWindows().first).miniaturize(nil)
+        waitUntil("ウインドウを最小化すると、画面に出ているウインドウが無くなる") { self.shownQuestionWindows().isEmpty }
+
+        try openWithLaunchServices(page)
+
+        assertQuestionWindowIsInFront(showing: "Arrived twice")
+    }
+
+    /// ウインドウを閉じている時 (アプリは終了しない) にページを受け取ると、ウインドウが開き直って前面に出る。
     func testOpeningAPageWithTheWindowClosedShowsAWindowAgain() throws {
         try XCTUnwrap(shownQuestionWindows().first).close()
         waitUntil("ウインドウを閉じると、画面に出ているウインドウが無くなる") { self.shownQuestionWindows().isEmpty }
