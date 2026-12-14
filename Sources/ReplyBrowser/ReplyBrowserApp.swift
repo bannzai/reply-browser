@@ -30,13 +30,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// アプリが前面になった時刻。前面でない間は nil。
+    private var activeSince: Date?
+
+    /// アプリが前面になった時刻を覚える。
+    func applicationDidBecomeActive(_ notification: Notification) {
+        activeSince = Date()
+    }
+
+    /// アプリが前面でなくなったことを覚える。
+    func applicationDidResignActive(_ notification: Notification) {
+        activeSince = nil
+    }
+
     /// `open -a ReplyBrowser <HTML>` と Finder の「このアプリケーションで開く」で渡されたファイルを開く。
+    /// owner がページを読んでいる最中 (`ownerIsReading`) に届いたページは、一覧に足すだけで、表示しているページを変えない。
     func application(_ application: NSApplication, open urls: [URL]) {
+        let keepingSelection = Self.ownerIsReading(
+            activeSince: activeSince,
+            pageWindowIsShown: application.windows.contains { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized },
+            now: Date()
+        )
         for url in urls where url.isFileURL {
-            model.open(url)
+            model.open(url, keepingSelection: keepingSelection)
         }
         application.activate(ignoringOtherApps: true)
     }
+
+    /// ページを受け取った時に、owner が今のページを読んでいる最中とみなすか。
+    /// アプリが `activationGrace` 秒より前から前面にあり、質問のウインドウが画面に出ている時に true を返す。
+    /// - Parameters:
+    ///   - activeSince: アプリが前面になった時刻。前面でなければ nil。
+    ///   - pageWindowIsShown: 質問のウインドウが画面に出ているか (最小化・閉じている時は false)。
+    ///   - now: ページを受け取った時刻。
+    nonisolated static func ownerIsReading(activeSince: Date?, pageWindowIsShown: Bool, now: Date) -> Bool {
+        guard let activeSince, pageWindowIsShown else { return false }
+        return now.timeIntervalSince(activeSince) >= activationGrace
+    }
+
+    /// 前面になってからこの秒数が経つまでは、owner が読んでいる最中とみなさない。
+    // `open -a` は、ページを渡すのと一緒にアプリを前面にする。前面への切り替えがページより先に届くと、ほかのアプリを使っていた時に
+    // 届いたページでも、受け取った時点でアプリは前面にある。どちらが先に届くかを macOS は定めていないため、前面になった直後に
+    // 届いたページは、そのページを渡した `open -a` が前面にしたものとして扱う。
+    nonisolated static let activationGrace: TimeInterval = 1
 
     /// ウインドウを閉じてもアプリは終了しない。開いている質問ページを残し、次に開いたページを受けるため。
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -48,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.allowedContentTypes = [.html]
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK else { return }
-        panel.urls.forEach(model.open)
+        panel.urls.forEach { model.open($0) }
     }
 }
 
