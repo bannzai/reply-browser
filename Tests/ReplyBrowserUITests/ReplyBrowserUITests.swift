@@ -131,7 +131,7 @@ final class ReplyBrowserUITests: XCTestCase {
     }
 
     /// ページの中のボタンを押して、キー入力の先をページ (WKWebView) にする。答えは返信欄に入る。
-    private func focusPageByCopyingTheAnswer(_ app: XCUIApplication) {
+    private func focusPageByCopyingTheAnswer(app: XCUIApplication) {
         let copy = app.webViews.buttons["Copy response"]
         XCTAssertTrue(copy.waitForExistence(timeout: 20))
         copy.click()
@@ -141,8 +141,8 @@ final class ReplyBrowserUITests: XCTestCase {
         )
     }
 
-    /// 返信のファイルが count 個になるまで待つ。
-    private func waitForReplies(_ count: Int, in directory: URL) {
+    /// directory の返信のファイルが count 個になるまで待つ。
+    private func waitForReplies(count: Int, directory: URL) {
         wait(
             for: [expectation(for: NSPredicate { _, _ in self.files(in: directory, containing: ".reply-").count == count }, evaluatedWith: nil)],
             timeout: 10
@@ -160,7 +160,7 @@ final class ReplyBrowserUITests: XCTestCase {
         editor.typeText("typed reply")
         app.typeKey(.return, modifierFlags: .command)
 
-        waitForReplies(1, in: directory)
+        waitForReplies(count: 1, directory: directory)
         XCTAssertEqual(try String(contentsOf: try XCTUnwrap(files(in: directory, containing: ".reply-").first), encoding: .utf8), "typed reply")
         XCTAssertEqual(files(in: directory, containing: ".closed-").count, 0, "⌘↩ は送信だけで、タブを閉じない")
     }
@@ -170,15 +170,15 @@ final class ReplyBrowserUITests: XCTestCase {
         let app = launch(opening: page)
         let directory = page.deletingLastPathComponent()
 
-        focusPageByCopyingTheAnswer(app)
+        focusPageByCopyingTheAnswer(app: app)
         app.typeKey(.return, modifierFlags: .command)
 
-        waitForReplies(1, in: directory)
+        waitForReplies(count: 1, directory: directory)
         XCTAssertEqual(try String(contentsOf: try XCTUnwrap(files(in: directory, containing: ".reply-").first), encoding: .utf8), "answer from page")
     }
 
     /// 選んでいるタブを、返信欄に出ている書きかけの返信で見分ける (返信欄は選んでいるタブのものだけが出る)。
-    private func assertDraftOfSelectedTab(_ draft: String, in app: XCUIApplication, _ message: String) {
+    private func assertDraftOfSelectedTab(draft: String, app: XCUIApplication, message: String) {
         XCTAssertEqual(
             XCTWaiter.wait(
                 for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", draft), object: app.textViews[AccessibilityID.replyEditor])],
@@ -189,45 +189,62 @@ final class ReplyBrowserUITests: XCTestCase {
         )
     }
 
-    /// 2 つのページを開いた状態のアプリを返す。
-    private func launchWithTwoTabs() throws -> XCUIApplication {
-        let first = launch(opening: try makePage(title: "First tab"))
-        XCTAssertTrue(first.outlines.staticTexts["First tab"].waitForExistence(timeout: 20))
-        first.terminate()
-        let app = launch(opening: try makePage(title: "Second tab"))
-        XCTAssertTrue(app.outlines.staticTexts["First tab"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.outlines.staticTexts["Second tab"].waitForExistence(timeout: 20))
-        return app
-    }
-
-    // タブが 2 つの時は ⇧⌘[ と ⇧⌘] のどちらでももう一方のタブへ移る。前後の向きと端で回ることは AppModelTests が確かめる。
-
-    func testShiftCommandBracketsMoveBetweenTabsWhileThePageHasFocus() throws {
-        let app = try launchWithTwoTabs()
-        focusPageByCopyingTheAnswer(app)
-
-        app.typeKey("[", modifierFlags: [.command, .shift])
-        assertDraftOfSelectedTab("", in: app, "⇧⌘[ でもう一方のタブへ移る")
-
-        app.typeKey("]", modifierFlags: [.command, .shift])
-        assertDraftOfSelectedTab("answer from page", in: app, "⇧⌘] で元のタブへ戻る")
-    }
-
-    func testShiftCommandBracketsMoveBetweenTabsWhileTheReplyFieldHasFocus() throws {
-        let app = try launchWithTwoTabs()
+    /// title のページを開いて返信欄に draft を書き、アプリを終了する (書きかけの返信は次の起動に残る)。
+    private func openPageAndLeaveDraft(title: String, draft: String) throws {
+        let app = launch(opening: try makePage(title: title))
+        XCTAssertTrue(app.outlines.staticTexts[title].waitForExistence(timeout: 20))
         let editor = app.textViews[AccessibilityID.replyEditor]
         XCTAssertTrue(editor.waitForExistence(timeout: 20))
         editor.click()
-        editor.typeText("draft of one tab")
-
-        app.typeKey("]", modifierFlags: [.command, .shift])
-        assertDraftOfSelectedTab("", in: app, "⇧⌘] でもう一方のタブへ移る")
-
-        app.typeKey("[", modifierFlags: [.command, .shift])
-        assertDraftOfSelectedTab("draft of one tab", in: app, "⇧⌘[ で元のタブへ戻り、書きかけの返信は残る")
+        editor.typeText(draft)
+        assertDraftOfSelectedTab(draft: draft, app: app, message: "\(title) の返信欄に書きかけの返信が入る")
+        app.terminate()
     }
 
-    /// 見た目の確認用: リポジトリに置いた見本のページを開いた画面を保存する。
+    /// 3 つのページを開いた状態のアプリを返す。タブは開いた順に並び、1 つ目と 2 つ目は返信欄に "first draft"・"second draft" が
+    /// 書いてあり、最後に開いた 3 つ目 (返信欄は空) を選んでいる。
+    private func launchWithThreeTabs() throws -> XCUIApplication {
+        try openPageAndLeaveDraft(title: "First tab", draft: "first draft")
+        try openPageAndLeaveDraft(title: "Second tab", draft: "second draft")
+        let app = launch(opening: try makePage(title: "Third tab"))
+        for title in ["First tab", "Second tab", "Third tab"] {
+            XCTAssertTrue(app.outlines.staticTexts[title].waitForExistence(timeout: 20))
+        }
+        assertDraftOfSelectedTab(draft: "", app: app, message: "最後に開いた 3 つ目のタブを選んでいる")
+        return app
+    }
+
+    func testShiftCommandBracketsMoveBetweenTabsWhileThePageHasFocus() throws {
+        let app = try launchWithThreeTabs()
+        focusPageByCopyingTheAnswer(app: app)
+
+        app.typeKey("[", modifierFlags: [.command, .shift])
+        assertDraftOfSelectedTab(draft: "second draft", app: app, message: "⇧⌘[ で 1 つ前 (2 つ目) のタブへ移る")
+
+        app.typeKey("]", modifierFlags: [.command, .shift])
+        assertDraftOfSelectedTab(draft: "answer from page", app: app, message: "⇧⌘] で 1 つ次 (3 つ目) のタブへ戻る")
+
+        app.typeKey("]", modifierFlags: [.command, .shift])
+        assertDraftOfSelectedTab(draft: "first draft", app: app, message: "最後のタブで ⇧⌘] を押すと先頭 (1 つ目) のタブへ回る")
+    }
+
+    func testShiftCommandBracketsMoveBetweenTabsWhileTheReplyFieldHasFocus() throws {
+        let app = try launchWithThreeTabs()
+        let editor = app.textViews[AccessibilityID.replyEditor]
+        XCTAssertTrue(editor.waitForExistence(timeout: 20))
+        editor.click()
+        editor.typeText("third draft")
+
+        app.typeKey("[", modifierFlags: [.command, .shift])
+        assertDraftOfSelectedTab(draft: "second draft", app: app, message: "⇧⌘[ で 1 つ前 (2 つ目) のタブへ移る")
+
+        app.typeKey("[", modifierFlags: [.command, .shift])
+        assertDraftOfSelectedTab(draft: "first draft", app: app, message: "もう一度 ⇧⌘[ で 1 つ目のタブへ移る")
+
+        app.typeKey("[", modifierFlags: [.command, .shift])
+        assertDraftOfSelectedTab(draft: "third draft", app: app, message: "先頭のタブで ⇧⌘[ を押すと最後 (3 つ目) のタブへ回り、書きかけの返信は残る")
+    }
+
     func testScreenshotOfSamplePages() throws {
         guard let fixtures = ProcessInfo.processInfo.environment["FIXTURES_DIR"] else {
             throw XCTSkip("FIXTURES_DIR が無い (xcodebuild に TEST_RUNNER_FIXTURES_DIR を渡した時だけ実行する)")
