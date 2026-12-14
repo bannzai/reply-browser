@@ -245,6 +245,7 @@ final class ReplyBrowserUITests: XCTestCase {
         assertDraftOfSelectedTab(draft: "third draft", app: app, message: "先頭のタブで ⇧⌘[ を押すと最後 (3 つ目) のタブへ回り、書きかけの返信は残る")
     }
 
+    /// 見た目の確認用: リポジトリに置いた見本のページを開いた画面を保存する。
     func testScreenshotOfSamplePages() throws {
         guard let fixtures = ProcessInfo.processInfo.environment["FIXTURES_DIR"] else {
             throw XCTSkip("FIXTURES_DIR が無い (xcodebuild に TEST_RUNNER_FIXTURES_DIR を渡した時だけ実行する)")
