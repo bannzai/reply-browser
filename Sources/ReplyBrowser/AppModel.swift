@@ -61,6 +61,17 @@ final class AppModel: ObservableObject {
         save()
     }
 
+    /// 一覧で、選んでいるタブから offset 個先 (負なら前) のタブを選ぶ。端を越えたら反対の端へ回る。
+    /// タブが無ければ何もせず、どのタブも選んでいなければ先頭のタブを選ぶ。
+    func selectTab(offsetBy offset: Int) {
+        guard !tabs.isEmpty else { return }
+        guard let index = tabs.firstIndex(where: { $0.id == selection }) else {
+            selection = tabs[0].id
+            return
+        }
+        selection = tabs[((index + offset) % tabs.count + tabs.count) % tabs.count].id
+    }
+
     func setTitle(_ title: String, for id: QuestionTab.ID) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

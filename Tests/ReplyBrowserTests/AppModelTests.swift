@@ -86,6 +86,64 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(ReplyFiles.files(.closed, for: second), [])
     }
 
+    /// 3 つのタブを開いたモデルと、開いた順のタブの id を返す。選んでいるのは最後に開いたタブ。
+    private func makeModelWithThreeTabs() throws -> (model: AppModel, ids: [QuestionTab.ID]) {
+        let model = makeModel()
+        for name in ["a", "b", "c"] {
+            model.open(try makePage(name))
+        }
+        return (model, model.tabs.map(\.id))
+    }
+
+    func testSelectTabMovesToTheNextAndThePreviousTab() throws {
+        let (model, ids) = try makeModelWithThreeTabs()
+        model.selection = ids[1]
+
+        model.selectTab(offsetBy: 1)
+        XCTAssertEqual(model.selection, ids[2])
+
+        model.selectTab(offsetBy: -1)
+        model.selectTab(offsetBy: -1)
+        XCTAssertEqual(model.selection, ids[0])
+    }
+
+    func testSelectTabWrapsAroundAtBothEnds() throws {
+        let (model, ids) = try makeModelWithThreeTabs()
+
+        model.selectTab(offsetBy: 1)
+        XCTAssertEqual(model.selection, ids[0], "最後のタブの次は先頭のタブ")
+
+        model.selectTab(offsetBy: -1)
+        XCTAssertEqual(model.selection, ids[2], "先頭のタブの前は最後のタブ")
+    }
+
+    func testSelectTabWithoutTabsSelectsNothing() {
+        let model = makeModel()
+
+        model.selectTab(offsetBy: 1)
+
+        XCTAssertNil(model.selection)
+    }
+
+    func testSelectTabWithoutASelectionSelectsTheFirstTab() throws {
+        let (model, ids) = try makeModelWithThreeTabs()
+        model.selection = nil
+
+        model.selectTab(offsetBy: -1)
+
+        XCTAssertEqual(model.selection, ids[0])
+    }
+
+    func testSelectTabWithOneTabKeepsItSelected() throws {
+        let model = makeModel()
+        model.open(try makePage("a"))
+        let id = try XCTUnwrap(model.selection)
+
+        model.selectTab(offsetBy: 1)
+
+        XCTAssertEqual(model.selection, id)
+    }
+
     func testRequestCloseWithAnUnsentDraftAsksInsteadOfClosing() throws {
         let model = makeModel()
         let page = try makePage("a")
