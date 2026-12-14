@@ -73,6 +73,7 @@ private struct QuestionWindowOpenerInstaller: View {
     /// 操作を渡す先。
     let delegate: AppDelegate
 
+    /// 透明で大きさを主張しない中身。表示された時に、質問のウインドウを開く操作を delegate に渡す。
     var body: some View {
         Color.clear.onAppear {
             delegate.openQuestionWindow = { openWindow(id: questionWindowID) }
