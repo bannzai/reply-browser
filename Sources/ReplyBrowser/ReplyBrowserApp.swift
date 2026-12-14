@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 起動時の引数 (`-<名前> <値>` の形で渡すと UserDefaults から読める)。UI テストが、保存先と開くページを差し替えるために使う。
+/// 起動時の引数 (`-<名前> <値>` の形で渡すと UserDefaults から読める)。テストが、保存先と開くページを差し替えるために使う。
 enum LaunchOption {
     /// 開いているタブを保存するディレクトリ。無ければ Application Support の下。
     static let stateDirectory = "ReplyBrowserStateDirectory"
