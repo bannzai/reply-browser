@@ -26,6 +26,11 @@ targets:
         INFOPLIST_FILE: Sources/ReplyBrowser/Info.plist
         ENABLE_HARDENED_RUNTIME: NO
         ENABLE_APP_SANDBOX: NO
+      configs:
+        # 配布するアプリに、ほかのプロセスがデバッガや DYLD_INSERT_LIBRARIES で入り込み、承認の署名の対象を差し替えられないようにする。
+        Release:
+          ENABLE_HARDENED_RUNTIME: YES
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
   ReplyBrowserTests:
     type: bundle.unit-test
     platform: macOS

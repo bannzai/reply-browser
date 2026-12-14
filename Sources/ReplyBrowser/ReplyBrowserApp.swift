@@ -21,7 +21,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             directory = support.appendingPathComponent("ReplyBrowser", isDirectory: true)
         }
-        return AppModel(stateDirectory: directory)
+        return AppModel(
+            stateDirectory: directory,
+            signer: SecureEnclaveApprovalSigner(keyFile: directory.appendingPathComponent("approval-key"))
+        )
     }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {

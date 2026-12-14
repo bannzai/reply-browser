@@ -31,7 +31,7 @@ struct WebPage: NSViewRepresentable {
     """
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(tabID: tab.id, model: model, reloadCount: reloadCount)
+        Coordinator(tab: tab, model: model, reloadCount: reloadCount)
     }
 
     func makeNSView(context: Context) -> WKWebView {
@@ -61,13 +61,18 @@ struct WebPage: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         private let tabID: QuestionTab.ID
+        /// タブが表示する HTML のファイル。
+        private let fileURL: URL
         private let model: AppModel
         var reloadCount: Int
         /// ページの題の変化の監視。Coordinator が解放されると監視も終わる。
         private var titleObservation: NSKeyValueObservation?
+        /// 読み込みを始めた時のファイルの内容。
+        private var loadingHTML: Data?
 
-        init(tabID: QuestionTab.ID, model: AppModel, reloadCount: Int) {
-            self.tabID = tabID
+        init(tab: QuestionTab, model: AppModel, reloadCount: Int) {
+            self.tabID = tab.id
+            self.fileURL = tab.fileURL
             self.model = model
             self.reloadCount = reloadCount
         }
@@ -87,6 +92,20 @@ struct WebPage: NSViewRepresentable {
                     self.model.setTitle(title, for: self.tabID)
                 }
             }
+        }
+
+        /// 読み込みを始めたページのファイルの内容を控え、前に表示していたページの内容を忘れる。
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            loadingHTML = try? Data(contentsOf: fileURL)
+            model.setDisplayedPage(nil, for: tabID)
+        }
+
+        /// 読み込みの前後でファイルが同じ時だけ、その内容を表示したページとして覚える。
+        /// 読み込みの途中で書き換えられた時に、owner が見ていない内容に署名しないため。
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard let html = loadingHTML, webView.url?.standardizedFileURL == fileURL,
+                  (try? Data(contentsOf: fileURL)) == html else { return }
+            model.setDisplayedPage(DisplayedPage(html: html), for: tabID)
         }
 
         /// ページの中のリンクのうち、Web のページへのリンクは既定のブラウザで開く (質問ページを別のページで置き換えないため)。

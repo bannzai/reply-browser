@@ -44,7 +44,11 @@ struct ContentView: View {
             ),
             presenting: model.closeConfirmation
         ) { id in
-            Button("送信して閉じる") { model.sendAndClose(id) }
+            if model.requiresApproval(id) {
+                Button("承認として送信して閉じる") { Task { await model.approveAndClose(id) } }
+            } else {
+                Button("送信して閉じる") { model.sendAndClose(id) }
+            }
             Button("送信せずに閉じる", role: .destructive) { model.close(id) }
             Button("キャンセル", role: .cancel) {}
         } message: { _ in
@@ -142,6 +146,11 @@ private struct ReplyPane: View {
         tab.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// 表示しているページが承認の署名を求めていれば true。送信のボタンを承認のものに変える。
+    private var requiresApproval: Bool {
+        model.requiresApproval(tab.id)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -167,15 +176,25 @@ private struct ReplyPane: View {
                 Button("返信せずに閉じる") { model.requestClose(tab.id) }
                     .accessibilityIdentifier(AccessibilityID.closeTabButton)
                 Spacer()
-                Button("送信") { model.send(tab.id) }
+                Button(requiresApproval ? "承認せずに送信" : "送信") { model.send(tab.id) }
                     .keyboardShortcut(.return, modifiers: [.command])
                     .disabled(isDraftEmpty)
                     .accessibilityIdentifier(AccessibilityID.sendButton)
-                Button("送信して閉じる") { model.sendAndClose(tab.id) }
+                if requiresApproval {
+                    Button("承認として送信して閉じる", systemImage: "touchid") {
+                        Task { await model.approveAndClose(tab.id) }
+                    }
                     .keyboardShortcut(.return, modifiers: [.command, .shift])
                     .buttonStyle(.borderedProminent)
-                    .disabled(isDraftEmpty)
-                    .accessibilityIdentifier(AccessibilityID.sendAndCloseButton)
+                    .disabled(isDraftEmpty || model.signingTab != nil)
+                    .accessibilityIdentifier(AccessibilityID.approveAndCloseButton)
+                } else {
+                    Button("送信して閉じる") { model.sendAndClose(tab.id) }
+                        .keyboardShortcut(.return, modifiers: [.command, .shift])
+                        .buttonStyle(.borderedProminent)
+                        .disabled(isDraftEmpty)
+                        .accessibilityIdentifier(AccessibilityID.sendAndCloseButton)
+                }
             }
         }
         .padding(12)

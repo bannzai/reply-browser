@@ -30,15 +30,24 @@ final class AppModel: ObservableObject {
     @Published private(set) var reloadCounts: [QuestionTab.ID: Int] = [:]
     /// 未送信の返信が残ったまま閉じようとしていて、確認を待っているタブ。
     @Published var closeConfirmation: QuestionTab.ID?
+    /// タブごとの、いま表示しているページの内容。読み込みが終わるまでは無い。
+    @Published private(set) var displayedPages: [QuestionTab.ID: DisplayedPage] = [:]
+    /// 承認の署名のために owner の認証を待っているタブ。
+    @Published private(set) var signingTab: QuestionTab.ID?
     /// 画面に出す失敗の文 (返信を書けなかった等)。
     @Published var errorMessage: String?
 
     private let stateFile: URL
+    /// 承認の署名を作るもの。
+    private let signer: ApprovalSigner
     private let now: () -> Date
 
-    /// - Parameter stateDirectory: 開いているタブを保存するディレクトリ。
-    init(stateDirectory: URL, now: @escaping () -> Date = Date.init) {
+    /// - Parameters:
+    ///   - stateDirectory: 開いているタブを保存するディレクトリ。
+    ///   - signer: 承認の署名を作るもの。
+    init(stateDirectory: URL, signer: ApprovalSigner, now: @escaping () -> Date = Date.init) {
         self.stateFile = stateDirectory.appendingPathComponent("tabs.json")
+        self.signer = signer
         self.now = now
         restore()
     }
@@ -93,6 +102,16 @@ final class AppModel: ObservableObject {
         return current + "\n\n" + text
     }
 
+    /// 表示したページの内容を覚える。読み込み中と、表示とファイルの内容を対応づけられない時は nil を渡す。
+    func setDisplayedPage(_ page: DisplayedPage?, for id: QuestionTab.ID) {
+        displayedPages[id] = page
+    }
+
+    /// 表示しているページが承認の署名を求めていれば true。
+    func requiresApproval(_ id: QuestionTab.ID) -> Bool {
+        displayedPages[id]?.requiresApproval == true
+    }
+
     func replyCount(for tab: QuestionTab) -> Int {
         ReplyFiles.files(.reply, for: tab.fileURL).count
     }
@@ -123,6 +142,40 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// 返信欄の文を、owner の認証で作った署名を添えて承認として送信し、タブを閉じる。
+    ///
+    /// 認証されなかった時・署名できなかった時は、何も書かず、返信欄の文もタブも残す。
+    func approveAndClose(_ id: QuestionTab.ID) async {
+        guard signingTab == nil, let page = displayedPages[id], page.requiresApproval,
+              let tab = tabs.first(where: { $0.id == id }),
+              !tab.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        signingTab = id
+        defer { signingTab = nil }
+        do {
+            let file = ReplyFiles.unusedReplyFile(for: tab.fileURL, now: now())
+            try ReplyFiles.writeSignedReply(
+                tab.draft,
+                signature: try await signer.sign(
+                    ApprovalStatement(pageSHA256: page.sha256, replyFileName: file.lastPathComponent, reply: tab.draft).data,
+                    reason: Self.approvalReason(title: tab.title, reply: tab.draft)
+                ),
+                to: file
+            )
+        } catch {
+            errorMessage = "承認として送信できませんでした: \(error.localizedDescription)"
+            return
+        }
+        // 認証の間に書き足された文は送っていないため、返信欄に残してタブも閉じない。
+        guard tabs.first(where: { $0.id == id })?.draft == tab.draft else { return }
+        close(id)
+    }
+
+    /// 認証の確認に出す文。どのページのどの返信を承認するかを、確認の画面だけで見分けられるようにする。
+    static func approvalReason(title: String, reply: String) -> String {
+        // 確認の画面に収めるために切る。全文は返信欄に見えている。
+        "「\(title.prefix(60))」への次の返信を承認として送信: \(reply.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(160))"
+    }
+
     /// タブを閉じてよいかを確かめる。未送信の返信があれば確認を出し、無ければそのまま閉じる。
     func requestClose(_ id: QuestionTab.ID) {
         guard let tab = tabs.first(where: { $0.id == id }) else { return }
@@ -145,6 +198,7 @@ final class AppModel: ObservableObject {
         }
         tabs.remove(at: index)
         reloadCounts[id] = nil
+        displayedPages[id] = nil
         if selection == id {
             selection = tabs.indices.contains(index) ? tabs[index].id : tabs.last?.id
         }

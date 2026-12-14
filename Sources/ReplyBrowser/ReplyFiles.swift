@@ -31,6 +31,24 @@ enum ReplyFiles {
         try write(Data(text.utf8), kind: .reply, for: html, now: now)
     }
 
+    /// 今の時刻の名前で、まだ無い返信のファイルを返す (作らない)。署名がファイル名を含むため、書く前に名前を決める時に使う。
+    static func unusedReplyFile(for html: URL, now: Date = Date()) -> URL {
+        var attempt = 1
+        while true {
+            let url = file(kind: .reply, for: html, now: now, attempt: attempt)
+            if !FileManager.default.fileExists(atPath: url.path) { return url }
+            attempt += 1
+        }
+    }
+
+    /// 返信と、その署名のファイル (返信の名前の `.txt` を `.sig` に替えた名前。中身は DER の署名) を書く。
+    ///
+    /// 返信のファイルを見つけた側がすぐ署名を読めるよう、署名を先に書く。
+    static func writeSignedReply(_ text: String, signature: Data, to reply: URL) throws {
+        try signature.write(to: reply.deletingPathExtension().appendingPathExtension("sig"), options: .atomic)
+        try Data(text.utf8).write(to: reply, options: .withoutOverwriting)
+    }
+
     /// タブを閉じた印のファイルを作り、作ったファイルを返す。
     ///
     /// 冪等にしない: 同じページを開き直して閉じた時に、閉じた回ごとの印を残すため。
@@ -54,13 +72,17 @@ enum ReplyFiles {
         html.deletingPathExtension().lastPathComponent
     }
 
-    private static func write(_ data: Data, kind: Kind, for html: URL, now: Date) throws -> URL {
-        let directory = html.deletingLastPathComponent()
+    /// 同じ時刻の `attempt` 番目のファイル。2 番目からは名前に連番が付く。
+    private static func file(kind: Kind, for html: URL, now: Date, attempt: Int) -> URL {
         let base = "\(stem(html)).\(kind.rawValue)-\(timestamp(now))"
+        let name = attempt == 1 ? "\(base).txt" : "\(base)-\(attempt).txt"
+        return html.deletingLastPathComponent().appendingPathComponent(name)
+    }
+
+    private static func write(_ data: Data, kind: Kind, for html: URL, now: Date) throws -> URL {
         var attempt = 1
         while true {
-            let name = attempt == 1 ? "\(base).txt" : "\(base)-\(attempt).txt"
-            let url = directory.appendingPathComponent(name)
+            let url = file(kind: kind, for: html, now: now, attempt: attempt)
             do {
                 try data.write(to: url, options: .withoutOverwriting)
                 return url

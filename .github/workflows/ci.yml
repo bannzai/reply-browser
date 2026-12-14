@@ -37,6 +37,12 @@ jobs:
           make test \
             TEST_RUNNER_FIXTURES_DIR="$GITHUB_WORKSPACE/Tests/Fixtures" \
             TEST_RUNNER_HTML_PLAN_PAGE="$RUNNER_TEMP/html-plan/plan.packed.html"
+      - name: 配布するアプリにほかのプロセスが入り込めないことを確かめる
+        run: |
+          make release
+          app=build/DerivedData/Build/Products/Release/ReplyBrowser.app
+          codesign -dv "$app" 2>&1 | grep -E 'flags=.*runtime'
+          if codesign -d --entitlements - "$app" 2>&1 | grep -E 'get-task-allow|allow-dyld|disable-library-validation'; then exit 1; fi
       - name: テストが残した画面の画像を取り出す
         if: always()
         run: |

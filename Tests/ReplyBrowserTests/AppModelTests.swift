@@ -25,7 +25,7 @@ final class AppModelTests: XCTestCase {
     }
 
     private func makeModel() -> AppModel {
-        AppModel(stateDirectory: stateDirectory)
+        AppModel(stateDirectory: stateDirectory, signer: SoftwareSigner())
     }
 
     func testOpeningTheSameFileTwiceKeepsOneTabAndReloadsIt() throws {

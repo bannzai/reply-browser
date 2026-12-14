@@ -17,13 +17,13 @@ final class ReplyBrowserUITests: XCTestCase {
     }
 
     /// 答えをクリップボードへ書くボタンを持つページ。html-plan の Copy response と同じ呼び出し方をする。
-    private func makePage(title: String) throws -> URL {
+    private func makePage(title: String, head: String = "") throws -> URL {
         let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let html = directory.appendingPathComponent("question.html")
         let source = """
         <!doctype html>
-        <html lang="ja"><head><meta charset="utf-8"><title>\(title)</title></head>
+        <html lang="ja"><head><meta charset="utf-8"><title>\(title)</title>\(head)</head>
         <body>
           <h1>\(title)</h1>
           <button onclick="navigator.clipboard.writeText('answer from page').then(() => { document.getElementById('state').textContent = 'copied'; })">Copy response</button>
@@ -128,6 +128,29 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertTrue(restored.waitForExistence(timeout: 10))
         XCTAssertEqual(restored.value as? String, "unsent draft")
         XCTAssertEqual(files(in: page.deletingLastPathComponent(), containing: ".closed-").count, 0, "終了ではタブを閉じた扱いにしない")
+    }
+
+    /// 画面の操作だけで (人の認証なしに) 承認のボタンを押しても、返信も署名も書かれないこと。
+    /// GitHub Actions の Mac には認証する人がいないため、agent がアプリの画面を操作した時と同じ条件になる。
+    func testPressingApproveWithoutAPersonWritesNothing() throws {
+        let page = try makePage(title: "Approve cost", head: "<meta name=\"reply-browser-approval\" content=\"0123\">")
+        let app = launch(opening: page)
+        let editor = app.textViews[AccessibilityID.replyEditor]
+        XCTAssertTrue(editor.waitForExistence(timeout: 20))
+        let approve = app.buttons[AccessibilityID.approveAndCloseButton]
+        XCTAssertTrue(approve.waitForExistence(timeout: 20), "承認を求めるページでは承認のボタンが出る")
+        XCTAssertFalse(app.buttons[AccessibilityID.sendAndCloseButton].exists)
+        editor.click()
+        editor.typeText("approve")
+        saveScreenshot(app, name: "approval-page")
+
+        approve.click()
+
+        sleep(5)
+        saveScreenshot(app, name: "approval-without-a-person")
+        let directory = page.deletingLastPathComponent()
+        XCTAssertEqual(files(in: directory, containing: ".reply-"), [])
+        XCTAssertEqual(files(in: directory, containing: ".closed-"), [])
     }
 
     /// 見た目の確認用: リポジトリに置いた見本のページを開いた画面を保存する。
