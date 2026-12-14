@@ -47,16 +47,27 @@ final class QuestionWindowTests: XCTestCase {
         NSApp.windows.filter { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized }
     }
 
-    /// condition が true を返すまで、メインスレッドの run loop を回しながら timeout 秒まで待つ。返さなければ description を添えてテストを失敗にする。
-    /// run loop を回すのは、`open -a` が送るイベントとウインドウの表示の更新を、待っている間にアプリが処理できるようにするため。
+    /// テストが失敗した時に原因を追うための、このアプリのプロセスの数・アプリが前面か・質問のウインドウごとの題と表示の状態。
+    private func stateDescription() -> String {
+        "このアプリのプロセス \(NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").count) 個、"
+            + "前面=\(NSApp.isActive)、"
+            + "ウインドウ \(NSApp.windows.filter(\.canBecomeMain).map { "「\($0.title)」visible=\($0.isVisible) miniaturized=\($0.isMiniaturized)" })"
+    }
+
+    /// condition が true を返すまで、アプリに届いたイベントを処理しながら timeout 秒まで待つ。返さなければ description とその時の状態を添えてテストを失敗にする。
+    // テストはアプリのメインスレッドの上で動き、その間アプリは自分のイベントを処理しない。`open -a` が送るイベントと、ウインドウの最小化・
+    // アプリの前面への切り替えは、NSApplication のイベントを取り出して処理するまで反映されない (run loop を回すだけの待ち方では、
+    // 2026-12-14 の CI の run 49234422361 で、Finder を前面に出しても NSApp.isActive が変わらず、開いたページも届かなかった)。
     // timeout の既定の 15 秒は、CI の macOS runner でウインドウの最小化のアニメーションとページの読み込みが終わるのを待てる長さ
     // (UI テストの既存の待ち時間 10〜20 秒に合わせた)。
     private func waitUntil(_ description: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition(), Date() < deadline {
-            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+            if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+            }
         }
-        XCTAssertTrue(condition(), description, file: file, line: line)
+        XCTAssertTrue(condition(), "\(description)。\(stateDescription())", file: file, line: line)
     }
 
     /// `open -a <このアプリ> <HTML>` を実行し、起動中のこのアプリにページを開かせる (agent が質問のページを開く時と同じ経路)。
@@ -65,7 +76,7 @@ final class QuestionWindowTests: XCTestCase {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         process.arguments = ["-a", Bundle.main.bundlePath, page.path]
         try process.run()
-        // open はこのアプリにイベントを送るため、終わるのを run loop を止めずに待つ。
+        // open はこのアプリにイベントを送るため、終わるのをイベントを処理しながら待つ。
         waitUntil("open が終わる") { !process.isRunning }
         // Process は、終わっていないプロセスの terminationStatus を読むと例外を投げる。
         guard !process.isRunning else {
