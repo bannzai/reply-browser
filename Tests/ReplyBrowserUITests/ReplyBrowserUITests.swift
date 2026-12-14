@@ -143,9 +143,15 @@ final class ReplyBrowserUITests: XCTestCase {
         editor.click()
         editor.typeText("approve")
         saveScreenshot(app, name: "approval-page")
+        app.buttons[AccessibilityID.closeTabButton].click()
+        XCTAssertTrue(app.sheets.buttons["承認として送信して閉じる"].waitForExistence(timeout: 10), "閉じる時の確認も承認のボタンになる")
+        XCTAssertFalse(app.sheets.buttons["送信して閉じる"].exists)
+        app.sheets.buttons["キャンセル"].click()
 
         approve.click()
 
+        wait(for: [expectation(for: NSPredicate(format: "isEnabled == false"), evaluatedWith: approve)], timeout: 10)
+        // 書かれないことは待つ条件にできないため、認証なしで通った時に書き終える時間 (ファイル 2 つの書き込み) より十分長く待つ。
         sleep(5)
         saveScreenshot(app, name: "approval-without-a-person")
         let directory = page.deletingLastPathComponent()

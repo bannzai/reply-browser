@@ -14,14 +14,15 @@ struct ApprovalStatement: Equatable {
     /// 返信の文 (UTF-8) の SHA-256 (16 進)。
     let replySHA256: String
 
+    /// 返信の文から SHA-256 を求めて作る。呼ぶ側が文とハッシュの組を間違えないよう、ハッシュを受け取る形は置かない。
     init(pageSHA256: String, replyFileName: String, reply: String) {
         self.pageSHA256 = pageSHA256
         self.replyFileName = replyFileName
-        self.replySHA256 = Self.sha256(Data(reply.utf8))
+        self.replySHA256 = Self.sha256(bytes: Data(reply.utf8))
     }
 
     /// 署名するバイト列。
-    var data: Data {
+    var signedBytes: Data {
         Data("""
         ReplyBrowser approval v1
         page-sha256 \(pageSHA256)
@@ -32,8 +33,8 @@ struct ApprovalStatement: Equatable {
     }
 
     /// データの SHA-256 を小文字の 16 進で返す。
-    static func sha256(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    static func sha256(bytes: Data) -> String {
+        SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -41,20 +42,15 @@ struct ApprovalStatement: Equatable {
 struct DisplayedPage: Equatable {
     /// 表示した HTML の SHA-256 (16 進)。
     let sha256: String
-    /// ページが承認の署名を求めているか (`<meta name="reply-browser-approval" ...>` がある)。
+    /// ページが承認の署名を求めているか (`<meta name="reply-browser-approval" ...>` の要素がある)。
     let requiresApproval: Bool
-
-    init(html: Data) {
-        sha256 = ApprovalStatement.sha256(html)
-        requiresApproval = html.range(of: Data("<meta name=\"reply-browser-approval\"".utf8)) != nil
-    }
 }
 
 /// 承認の署名を作るもの。テストは、人の認証の要らない鍵に差し替える。
 protocol ApprovalSigner: Sendable {
     /// 署名 (DER) を返す。owner が認証しなければ throw する。
     /// - Parameter reason: 認証の確認に出す、何を承認するかの文。
-    func sign(_ data: Data, reason: String) async throws -> Data
+    func sign(statement: ApprovalStatement, reason: String) async throws -> Data
 }
 
 /// 承認の署名を作れなかった理由。
@@ -78,33 +74,38 @@ enum ApprovalError: LocalizedError {
 
 /// Secure Enclave の鍵で署名する。署名のたびに owner の Touch ID (か、ログインのパスワード) が要る。
 ///
-/// 返信のファイルと同じ権限で動く agent は、アプリの画面を操作することも、鍵のファイルを読むこともできる。それでも署名を作れないのは、
-/// 認証を Secure Enclave が求めるため。公開鍵を管理者しか書けない場所に登録するのは、agent が自分で作った鍵の公開鍵に入れ替えて、
-/// 自分の署名を通すことを防ぐため。
+/// 返信のファイルと同じ権限で動く agent は、アプリの画面を操作することも、鍵のファイルを読み書きすることもできる。それでも署名を作れないのは、
+/// 認証を Secure Enclave が求めるため (`.userPresence` の条件。
+/// 出典: https://developer.apple.com/documentation/security/secaccesscontrolcreateflags/userpresence )。
+/// 公開鍵を管理者しか書けない場所に登録するのは、agent が自分で作った鍵の公開鍵に入れ替えて、自分の署名を通すことを防ぐため。
 struct SecureEnclaveApprovalSigner: ApprovalSigner {
-    /// 登録した公開鍵 (PEM)。`owner-question verify` が読む。
-    static let registeredKeyFile = URL(fileURLWithPath: "/Library/Application Support/ReplyBrowser/approval-public-key.pem")
-
     /// 鍵の参照 (Secure Enclave の外では使えない形に包まれたデータ) を置くファイル。
     let keyFile: URL
+    /// 登録した公開鍵 (PEM)。`owner-question verify` が既定の場所を読む。
+    var registeredKeyFile = URL(fileURLWithPath: "/Library/Application Support/ReplyBrowser/approval-public-key.pem")
+    /// 公開鍵 (PEM) を `registeredKeyFile` に登録する処理。テストは、管理者の認証の要らないものに差し替える。
+    var register: @Sendable (_ pem: String, _ file: URL) throws -> Void = Self.registerAsAdministrator
 
-    /// 鍵が無ければ作り、公開鍵が未登録なら登録してから、owner の認証を求めて署名する。
-    func sign(_ data: Data, reason: String) async throws -> Data {
+    /// 登録済みの鍵が無ければ作って登録してから、owner の認証を求めて署名する。
+    func sign(statement: ApprovalStatement, reason: String) async throws -> Data {
         // 認証の確認が出ている間は署名の呼び出しが戻らないため、画面のスレッドで待たない。
         try await Task.detached(priority: .userInitiated) {
             guard SecureEnclave.isAvailable else { throw ApprovalError.secureEnclaveUnavailable }
             let context = LAContext()
             context.localizedReason = reason
-            let key = try loadOrCreateKey(context)
-            try registerIfNeeded(key.publicKey.pemRepresentation)
-            return try key.signature(for: data).derRepresentation
+            return try registeredKey(context: context).signature(for: statement.signedBytes).derRepresentation
         }.value
     }
 
-    /// 保存してある鍵を返す。無い・この Mac で使えない時は、使うたびに認証の要る鍵を作って `keyFile` に保存する。
-    private func loadOrCreateKey(_ context: LAContext) throws -> SecureEnclave.P256.Signing.PrivateKey {
+    /// 公開鍵が登録済みの鍵を返す。無ければ、使うたびに認証の要る鍵をその場で作って登録する。
+    ///
+    /// `keyFile` から読んだ鍵は、登録済みの公開鍵と合う時だけ使い、登録には回さない。`keyFile` は agent も書けるため、
+    /// 認証の要らない鍵を先に置かれた時にそれを登録すると、agent がその鍵で署名できてしまう。
+    func registeredKey(context: LAContext) throws -> SecureEnclave.P256.Signing.PrivateKey {
         if let saved = try? Data(contentsOf: keyFile),
-           let key = try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: saved, authenticationContext: context) {
+           let key = try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: saved, authenticationContext: context),
+           (try? P256.Signing.PublicKey(pemRepresentation: String(contentsOf: registeredKeyFile, encoding: .utf8)))?.rawRepresentation
+               == key.publicKey.rawRepresentation {
             return key
         }
         var error: Unmanaged<CFError>?
@@ -114,23 +115,24 @@ struct SecureEnclaveApprovalSigner: ApprovalSigner {
             throw ApprovalError.accessControl(error?.takeRetainedValue())
         }
         let key = try SecureEnclave.P256.Signing.PrivateKey(accessControl: access, authenticationContext: context)
+        try register(key.publicKey.pemRepresentation, registeredKeyFile)
         try FileManager.default.createDirectory(at: keyFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try key.dataRepresentation.write(to: keyFile, options: .atomic)
         return key
     }
 
-    /// 公開鍵が登録済みのものと違えば、管理者の認証を求めて登録する (冪等)。
-    private func registerIfNeeded(_ pem: String) throws {
-        if (try? String(contentsOf: Self.registeredKeyFile, encoding: .utf8))?.trimmingCharacters(in: .newlines)
-            == pem.trimmingCharacters(in: .newlines) { return }
+    /// 管理者の認証を求めて公開鍵を登録する。断られた時は throw する。
+    @Sendable private static func registerAsAdministrator(pem: String, file: URL) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         process.arguments = [
             "-e", "on run argv",
             "-e", "do shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges",
             "-e", "end run",
-            Self.registrationCommand(pem: pem, file: Self.registeredKeyFile),
-            "Reply Browser が、あなたの承認を確かめるための鍵をこの Mac に登録します。承認のページで送信した時だけ許可してください。",
+            registrationCommand(pem: pem, file: file),
+            FileManager.default.fileExists(atPath: file.path)
+                ? "Reply Browser が、登録済みの承認の鍵を新しい鍵に入れ替えます。承認のページで送信した時だけ許可してください。"
+                : "Reply Browser が、あなたの承認を確かめるための鍵をこの Mac に登録します。承認のページで送信した時だけ許可してください。",
         ]
         let errorPipe = Pipe()
         process.standardOutput = FileHandle.nullDevice

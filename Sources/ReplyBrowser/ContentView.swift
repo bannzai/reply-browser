@@ -44,10 +44,10 @@ struct ContentView: View {
             ),
             presenting: model.closeConfirmation
         ) { id in
-            if model.requiresApproval(id) {
-                Button("承認として送信して閉じる") { Task { await model.approveAndClose(id) } }
-            } else {
-                Button("送信して閉じる") { model.sendAndClose(id) }
+            switch model.requiresApproval(tabID: id) {
+            case true: Button("承認として送信して閉じる") { Task { await model.approveAndClose(tabID: id) } }
+            case false: Button("送信して閉じる") { model.sendAndClose(id) }
+            case nil: EmptyView()
             }
             Button("送信せずに閉じる", role: .destructive) { model.close(id) }
             Button("キャンセル", role: .cancel) {}
@@ -146,9 +146,9 @@ private struct ReplyPane: View {
         tab.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// 表示しているページが承認の署名を求めていれば true。送信のボタンを承認のものに変える。
-    private var requiresApproval: Bool {
-        model.requiresApproval(tab.id)
+    /// 表示しているページが承認の署名を求めていれば true。送信のボタンを承認のものに変える。読み込み中は nil。
+    private var requiresApproval: Bool? {
+        model.requiresApproval(tabID: tab.id)
     }
 
     var body: some View {
@@ -176,13 +176,13 @@ private struct ReplyPane: View {
                 Button("返信せずに閉じる") { model.requestClose(tab.id) }
                     .accessibilityIdentifier(AccessibilityID.closeTabButton)
                 Spacer()
-                Button(requiresApproval ? "承認せずに送信" : "送信") { model.send(tab.id) }
+                Button(requiresApproval == true ? "承認せずに送信" : "送信") { model.send(tab.id) }
                     .keyboardShortcut(.return, modifiers: [.command])
                     .disabled(isDraftEmpty)
                     .accessibilityIdentifier(AccessibilityID.sendButton)
-                if requiresApproval {
+                if requiresApproval == true {
                     Button("承認として送信して閉じる", systemImage: "touchid") {
-                        Task { await model.approveAndClose(tab.id) }
+                        Task { await model.approveAndClose(tabID: tab.id) }
                     }
                     .keyboardShortcut(.return, modifiers: [.command, .shift])
                     .buttonStyle(.borderedProminent)
@@ -192,13 +192,14 @@ private struct ReplyPane: View {
                     Button("送信して閉じる") { model.sendAndClose(tab.id) }
                         .keyboardShortcut(.return, modifiers: [.command, .shift])
                         .buttonStyle(.borderedProminent)
-                        .disabled(isDraftEmpty)
+                        .disabled(isDraftEmpty || requiresApproval == nil)
                         .accessibilityIdentifier(AccessibilityID.sendAndCloseButton)
                 }
             }
         }
         .padding(12)
         .background(.bar)
+        .disabled(model.signingTab == tab.id)
     }
 }
 

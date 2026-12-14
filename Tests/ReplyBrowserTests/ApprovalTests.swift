@@ -1,4 +1,6 @@
 import CryptoKit
+import LocalAuthentication
+import WebKit
 import XCTest
 @testable import ReplyBrowser
 
@@ -17,11 +19,11 @@ final class SoftwareSigner: ApprovalSigner, @unchecked Sendable {
     private(set) var reasons: [String] = []
 
     /// `whileSigning` を実行してから署名を返す。`denied` なら `Denied` を投げる。
-    func sign(_ data: Data, reason: String) async throws -> Data {
+    func sign(statement: ApprovalStatement, reason: String) async throws -> Data {
         reasons.append(reason)
         await whileSigning()
         if denied { throw Denied() }
-        return try key.signature(for: data).derRepresentation
+        return try key.signature(for: statement.signedBytes).derRepresentation
     }
 }
 
@@ -50,7 +52,7 @@ final class ApprovalTests: XCTestCase {
         let model = AppModel(stateDirectory: root.appendingPathComponent("state"), signer: signer)
         model.open(page)
         let id = try XCTUnwrap(model.selection)
-        model.setDisplayedPage(DisplayedPage(html: html), for: id)
+        model.setDisplayedPage(page: DisplayedPage(sha256: ApprovalStatement.sha256(bytes: html), requiresApproval: true), tabID: id)
         model.setDraft(draft, for: id)
         return (model, id, page)
     }
@@ -66,7 +68,7 @@ final class ApprovalTests: XCTestCase {
             String(
                 decoding: ApprovalStatement(
                     pageSHA256: "aa", replyFileName: "question.reply-20261214-101112-013.txt", reply: "abc"
-                ).data,
+                ).signedBytes,
                 as: UTF8.self
             ),
             "ReplyBrowser approval v1\npage-sha256 aa\nreply-file question.reply-20261214-101112-013.txt\n"
@@ -74,15 +76,76 @@ final class ApprovalTests: XCTestCase {
         )
     }
 
-    func testOnlyPagesWithTheMetaElementRequireApproval() {
-        XCTAssertTrue(DisplayedPage(html: html).requiresApproval)
-        XCTAssertFalse(DisplayedPage(html: Data("<p>&lt;meta name=\"reply-browser-approval\"</p>".utf8)).requiresApproval)
+    /// HTML を WKWebView で表示し、アプリが覚えた内容を返す。10 秒で覚えなければ失敗にする。
+    private func displayed(source: String) async throws -> DisplayedPage {
+        let page = root.appendingPathComponent("\(UUID().uuidString).html")
+        try Data(source.utf8).write(to: page)
+        let model = AppModel(stateDirectory: root.appendingPathComponent("state"), signer: signer)
+        model.open(page)
+        let tab = try XCTUnwrap(model.tabs.first { $0.id == model.selection })
+        let coordinator = WebPage.Coordinator(tab: tab, model: model, reloadCount: 0)
+        let webView = WKWebView(frame: .zero)
+        webView.navigationDelegate = coordinator
+        webView.loadFileURL(tab.fileURL, allowingReadAccessTo: root)
+        for _ in 0..<100 where model.displayedPages[tab.id] == nil {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return try XCTUnwrap(model.displayedPages[tab.id], source)
+    }
+
+    func testOnlyAMetaElementRequestsApproval() async throws {
+        let meta = "<meta name=\"reply-browser-approval\" content=\"0123\">"
+        for source in ["<head>\(meta)</head>", "<!doctype html>\(meta)<p>a</p>", "<head><META content='1' name='reply-browser-approval'></head>"] {
+            let page = try await displayed(source: source)
+            XCTAssertTrue(page.requiresApproval, source)
+            XCTAssertEqual(page.sha256, ApprovalStatement.sha256(bytes: Data(source.utf8)))
+        }
+        for source in ["<p>a</p>", "<!-- \(meta) --><p>a</p>", "<script>const a = '\(meta)'</script>"] {
+            let requiresApproval = try await displayed(source: source).requiresApproval
+            XCTAssertFalse(requiresApproval, source)
+        }
+    }
+
+    /// agent が、認証の要らない鍵を鍵のファイルに先に置いても、その鍵は登録されず、署名にも使われないこと。
+    func testAPlantedKeyIsNeitherRegisteredNorUsed() throws {
+        try XCTSkipUnless(SecureEnclave.isAvailable, "Secure Enclave の無い Mac では鍵を作れない")
+        let planted = try SecureEnclave.P256.Signing.PrivateKey()
+        let keyFile = root.appendingPathComponent("approval-key")
+        try planted.dataRepresentation.write(to: keyFile)
+        let registeredKeyFile = root.appendingPathComponent("approval-public-key.pem")
+        let enclave = SecureEnclaveApprovalSigner(
+            keyFile: keyFile, registeredKeyFile: registeredKeyFile,
+            register: { pem, file in try Data(pem.utf8).write(to: file, options: .withoutOverwriting) }
+        )
+        let context = LAContext()
+        context.interactionNotAllowed = true
+
+        let key = try enclave.registeredKey(context: context)
+
+        XCTAssertNotEqual(key.publicKey.rawRepresentation, planted.publicKey.rawRepresentation)
+        XCTAssertEqual(try String(contentsOf: registeredKeyFile, encoding: .utf8), key.publicKey.pemRepresentation)
+        XCTAssertThrowsError(try key.signature(for: Data("a".utf8)), "認証なしでは署名できない")
+        // 2 回目は同じ鍵を使い、登録し直さない (登録し直すと withoutOverwriting で失敗する)。
+        XCTAssertEqual(try enclave.registeredKey(context: context).publicKey.rawRepresentation, key.publicKey.rawRepresentation)
+    }
+
+    func testADeniedRegistrationDoesNotSaveTheKey() throws {
+        try XCTSkipUnless(SecureEnclave.isAvailable, "Secure Enclave の無い Mac では鍵を作れない")
+        let keyFile = root.appendingPathComponent("approval-key")
+
+        XCTAssertThrowsError(
+            try SecureEnclaveApprovalSigner(
+                keyFile: keyFile, registeredKeyFile: root.appendingPathComponent("approval-public-key.pem"),
+                register: { _, _ in throw SoftwareSigner.Denied() }
+            ).registeredKey(context: LAContext())
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: keyFile.path))
     }
 
     func testApprovingWritesAReplyWhoseSignatureCoversThePageTheNameAndTheText() async throws {
         let (model, id, page) = try makeModel(draft: "許容して\nマージする")
 
-        await model.approveAndClose(id)
+        await model.approveAndClose(tabID: id)
 
         let reply = try XCTUnwrap(ReplyFiles.files(.reply, for: page).first)
         XCTAssertEqual(try String(contentsOf: reply, encoding: .utf8), "許容して\nマージする")
@@ -91,7 +154,7 @@ final class ApprovalTests: XCTestCase {
         func isValid(page: Data, name: String, reply: String) -> Bool {
             signer.key.publicKey.isValidSignature(
                 signed,
-                for: ApprovalStatement(pageSHA256: ApprovalStatement.sha256(page), replyFileName: name, reply: reply).data
+                for: ApprovalStatement(pageSHA256: ApprovalStatement.sha256(bytes: page), replyFileName: name, reply: reply).signedBytes
             )
         }
         XCTAssertTrue(isValid(page: html, name: reply.lastPathComponent, reply: "許容して\nマージする"))
@@ -108,7 +171,7 @@ final class ApprovalTests: XCTestCase {
         let (model, id, _) = try makeModel(draft: "許容する")
         signer.denied = true
 
-        await model.approveAndClose(id)
+        await model.approveAndClose(tabID: id)
 
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted(), ["question.html", "state"])
         XCTAssertEqual(model.tabs.first?.draft, "許容する")
@@ -116,23 +179,38 @@ final class ApprovalTests: XCTestCase {
         XCTAssertNil(model.signingTab, "断った後にもう一度押せる")
     }
 
-    func testTextAddedDuringAuthenticationIsNotSignedAndStaysInTheDraft() async throws {
+    /// 認証を待つ間に返信かページが変わったら、owner が認証の時に見た内容と違うため、何も書かない。
+    func testChangesDuringAuthenticationWriteNothing() async throws {
         let (model, id, page) = try makeModel(draft: "許容する")
-        signer.whileSigning = { model.setDraft("許容する。ただし来週から", for: id) }
-
-        await model.approveAndClose(id)
-
-        XCTAssertEqual(
-            try ReplyFiles.files(.reply, for: page).map { try String(contentsOf: $0, encoding: .utf8) }, ["許容する"]
-        )
+        for change in [
+            { model.setDisplayedPage(page: DisplayedPage(sha256: "other", requiresApproval: true), tabID: id) },
+            { model.setDraft("許容する。ただし来週から", for: id) },
+        ] {
+            signer.whileSigning = change
+            await model.approveAndClose(tabID: id)
+            XCTAssertEqual(ReplyFiles.files(.reply, for: page), [])
+            XCTAssertNotNil(model.errorMessage)
+            model.errorMessage = nil
+        }
+        XCTAssertEqual(signer.reasons.count, 2)
         XCTAssertEqual(model.tabs.first?.draft, "許容する。ただし来週から")
+    }
+
+    func testClosingTheTabDuringAuthenticationWritesNoReply() async throws {
+        let (model, id, page) = try makeModel(draft: "許容する")
+        signer.whileSigning = { model.close(id) }
+
+        await model.approveAndClose(tabID: id)
+
+        XCTAssertEqual(ReplyFiles.files(.reply, for: page), [])
+        XCTAssertEqual(ReplyFiles.files(.closed, for: page).count, 1)
     }
 
     func testAPageThatIsNotShownYetCannotBeApproved() async throws {
         let (model, id, page) = try makeModel(draft: "許容する")
-        model.setDisplayedPage(nil, for: id)
+        model.setDisplayedPage(page: nil, tabID: id)
 
-        await model.approveAndClose(id)
+        await model.approveAndClose(tabID: id)
 
         XCTAssertEqual(ReplyFiles.files(.reply, for: page), [])
         XCTAssertEqual(signer.reasons, [])

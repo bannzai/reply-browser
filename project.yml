@@ -28,6 +28,7 @@ targets:
         ENABLE_APP_SANDBOX: NO
       configs:
         # 配布するアプリに、ほかのプロセスがデバッガや DYLD_INSERT_LIBRARIES で入り込み、承認の署名の対象を差し替えられないようにする。
+        # 出典: https://developer.apple.com/documentation/security/hardened-runtime 。差し込みが拒まれることは scripts/check-library-injection.sh が確かめる。
         Release:
           ENABLE_HARDENED_RUNTIME: YES
           CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO

@@ -103,13 +103,13 @@ final class AppModel: ObservableObject {
     }
 
     /// 表示したページの内容を覚える。読み込み中と、表示とファイルの内容を対応づけられない時は nil を渡す。
-    func setDisplayedPage(_ page: DisplayedPage?, for id: QuestionTab.ID) {
-        displayedPages[id] = page
+    func setDisplayedPage(page: DisplayedPage?, tabID: QuestionTab.ID) {
+        displayedPages[tabID] = page
     }
 
-    /// 表示しているページが承認の署名を求めていれば true。
-    func requiresApproval(_ id: QuestionTab.ID) -> Bool {
-        displayedPages[id]?.requiresApproval == true
+    /// 表示しているページが承認の署名を求めているか。読み込み中で、まだ分からない時は nil。
+    func requiresApproval(tabID: QuestionTab.ID) -> Bool? {
+        displayedPages[tabID]?.requiresApproval
     }
 
     func replyCount(for tab: QuestionTab) -> Int {
@@ -144,35 +144,34 @@ final class AppModel: ObservableObject {
 
     /// 返信欄の文を、owner の認証で作った署名を添えて承認として送信し、タブを閉じる。
     ///
-    /// 認証されなかった時・署名できなかった時は、何も書かず、返信欄の文もタブも残す。
-    func approveAndClose(_ id: QuestionTab.ID) async {
-        guard signingTab == nil, let page = displayedPages[id], page.requiresApproval,
-              let tab = tabs.first(where: { $0.id == id }),
+    /// 認証されなかった時と、認証を待つ間にタブ・ページ・返信の文のどれかが変わった時は、何も書かず、今の状態を残す。
+    func approveAndClose(tabID: QuestionTab.ID) async {
+        guard signingTab == nil, let page = displayedPages[tabID], page.requiresApproval,
+              let tab = tabs.first(where: { $0.id == tabID }),
               !tab.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        signingTab = id
+        signingTab = tabID
         defer { signingTab = nil }
         do {
-            let file = ReplyFiles.unusedReplyFile(for: tab.fileURL, now: now())
-            try ReplyFiles.writeSignedReply(
-                tab.draft,
-                signature: try await signer.sign(
-                    ApprovalStatement(pageSHA256: page.sha256, replyFileName: file.lastPathComponent, reply: tab.draft).data,
-                    reason: Self.approvalReason(title: tab.title, reply: tab.draft)
-                ),
-                to: file
+            let file = ReplyFiles.unusedReplyFile(html: tab.fileURL, now: now())
+            let signature = try await signer.sign(
+                statement: ApprovalStatement(pageSHA256: page.sha256, replyFileName: file.lastPathComponent, reply: tab.draft),
+                reason: Self.approvalReason(title: tab.title, reply: tab.draft)
             )
+            guard displayedPages[tabID] == page, tabs.first(where: { $0.id == tabID })?.draft == tab.draft else {
+                errorMessage = "認証の間にページか返信が変わったため、承認として送信していません。もう一度確かめて送信してください"
+                return
+            }
+            try ReplyFiles.writeSignedReply(text: tab.draft, signature: signature, replyFile: file)
         } catch {
             errorMessage = "承認として送信できませんでした: \(error.localizedDescription)"
             return
         }
-        // 認証の間に書き足された文は送っていないため、返信欄に残してタブも閉じない。
-        guard tabs.first(where: { $0.id == id })?.draft == tab.draft else { return }
-        close(id)
+        close(tabID)
     }
 
     /// 認証の確認に出す文。どのページのどの返信を承認するかを、確認の画面だけで見分けられるようにする。
     static func approvalReason(title: String, reply: String) -> String {
-        // 確認の画面に収めるために切る。全文は返信欄に見えている。
+        // 確認の画面に出せる長さは未確認のため、題は 1 行の要約が入り、返信は 2〜3 文が入る長さに切る。全文は返信欄に見えている。
         "「\(title.prefix(60))」への次の返信を承認として送信: \(reply.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(160))"
     }
 

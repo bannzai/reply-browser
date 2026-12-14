@@ -43,6 +43,7 @@ jobs:
           app=build/DerivedData/Build/Products/Release/ReplyBrowser.app
           codesign -dv "$app" 2>&1 | grep -E 'flags=.*runtime'
           if codesign -d --entitlements - "$app" 2>&1 | grep -E 'get-task-allow|allow-dyld|disable-library-validation'; then exit 1; fi
+          bash scripts/check-library-injection.sh "$app/Contents/MacOS/ReplyBrowser"
       - name: テストが残した画面の画像を取り出す
         if: always()
         run: |

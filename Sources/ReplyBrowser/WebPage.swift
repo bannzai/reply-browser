@@ -97,15 +97,30 @@ struct WebPage: NSViewRepresentable {
         /// 読み込みを始めたページのファイルの内容を控え、前に表示していたページの内容を忘れる。
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             loadingHTML = try? Data(contentsOf: fileURL)
-            model.setDisplayedPage(nil, for: tabID)
+            model.setDisplayedPage(page: nil, tabID: tabID)
         }
 
-        /// 読み込みの前後でファイルが同じ時だけ、その内容を表示したページとして覚える。
-        /// 読み込みの途中で書き換えられた時に、owner が見ていない内容に署名しないため。
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            guard let html = loadingHTML, webView.url?.standardizedFileURL == fileURL,
-                  (try? Data(contentsOf: fileURL)) == html else { return }
-            model.setDisplayedPage(DisplayedPage(html: html), for: tabID)
+            Task { await rememberDisplayedPage(webView: webView) }
+        }
+
+        /// 読み込みの前後でファイルが同じ時だけ、その内容を表示したページとして覚える。違えば読み直す。
+        /// 読み込みの途中で書き換えられた時に、owner が見ていない内容に署名しないため。
+        func rememberDisplayedPage(webView: WKWebView) async {
+            // ページの中の位置への移動で URL に # が付くことがあるため、パスだけを比べる。
+            guard let html = loadingHTML, webView.url?.standardizedFileURL.path == fileURL.path,
+                  // コメントやスクリプトの中の同じ文字列を数えないよう、文字列ではなく要素として探す。
+                  let requiresApproval = try? await webView.evaluateJavaScript(
+                      "document.querySelector('meta[name=\"reply-browser-approval\"]') !== null", contentWorld: .defaultClient
+                  ) as? Bool,
+                  loadingHTML == html else { return }
+            guard (try? Data(contentsOf: fileURL)) == html else {
+                webView.reload()
+                return
+            }
+            model.setDisplayedPage(
+                page: DisplayedPage(sha256: ApprovalStatement.sha256(bytes: html), requiresApproval: requiresApproval), tabID: tabID
+            )
         }
 
         /// ページの中のリンクのうち、Web のページへのリンクは既定のブラウザで開く (質問ページを別のページで置き換えないため)。
