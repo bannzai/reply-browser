@@ -34,13 +34,13 @@ jobs:
       - id: read
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "visibility=$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)" >> "$GITHUB_OUTPUT"
+        run: gh api "repos/$GITHUB_REPOSITORY" --jq '"visibility=" + .visibility' >> "$GITHUB_OUTPUT"
 
   analyze:
     name: Analyze (${{ matrix.language }})
     needs: visibility
     # private の間は macOS の runner を使わない (分あたりの費用が Linux の 10 倍のため)。
-    # 状態を読めなかった時は実行しない側に倒すため、public と一致する時だけ実行する
+    # 状態を読めなかった時は上の job が失敗し、解析は実行されず run が失敗になる
     if: ${{ needs.visibility.outputs.visibility == 'public' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
