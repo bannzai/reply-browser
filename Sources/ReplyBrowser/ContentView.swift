@@ -45,9 +45,9 @@ struct ContentView: View {
             presenting: model.closeConfirmation
         ) { id in
             switch model.requiresApproval(tabID: id) {
-            case true: Button("承認として送信して閉じる") { Task { await model.approveAndClose(tabID: id) } }
-            case false: Button("送信して閉じる") { model.sendAndClose(id) }
-            case nil: EmptyView()
+            case .some(true): Button("承認として送信して閉じる") { Task { await model.approveAndClose(tabID: id) } }
+            case .some(false): Button("送信して閉じる") { model.sendAndClose(id) }
+            case .none: EmptyView()
             }
             Button("送信せずに閉じる", role: .destructive) { model.close(id) }
             Button("キャンセル", role: .cancel) {}
