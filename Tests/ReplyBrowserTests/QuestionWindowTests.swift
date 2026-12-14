@@ -1,0 +1,100 @@
+import AppKit
+import XCTest
+
+/// 起動中のアプリに `open -a` でページを開かせた時に、質問のウインドウが画面の前面に出ることを確かめる。
+/// このテストはアプリのプロセスの中で動くため、`open -a` の宛先はテストを載せているアプリ自身になる。
+/// UI テストで確かめないのは、UI テストのプロセスが App Sandbox の中で動き、そこから実行した `open -a` では
+/// ページがアプリに届かなかったため (2026-12-14 の CI の run 49223655174。open は exit 0 で終わったが、ページはサイドバーに並ばなかった)。
+@MainActor
+final class QuestionWindowTests: XCTestCase {
+    /// テストが作るページを置くディレクトリ。
+    private var root: URL!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("QuestionWindowTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        // 前のテストがウインドウを最小化した・閉じたままで終わっても、ウインドウが出ている状態から始める。
+        for window in NSApp.windows where window.canBecomeMain {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
+            window.makeKeyAndOrderFront(nil)
+        }
+        waitUntil("テストの始まりに、質問のウインドウが画面に出ている") { !self.shownQuestionWindows().isEmpty }
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    /// 題が title の HTML のページを作り、そのファイルの場所を返す。
+    private func makePage(title: String) throws -> URL {
+        let html = root.appendingPathComponent("\(UUID().uuidString).html")
+        try Data("<!doctype html><html lang=\"ja\"><head><meta charset=\"utf-8\"><title>\(title)</title></head><body><h1>\(title)</h1></body></html>".utf8).write(to: html)
+        return html
+    }
+
+    /// 画面に出ている質問のウインドウ。最小化したウインドウと閉じたウインドウは含まない。
+    private func shownQuestionWindows() -> [NSWindow] {
+        NSApp.windows.filter { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized }
+    }
+
+    /// condition が true を返すまで、メインスレッドの run loop を回しながら timeout 秒まで待つ。返さなければ description を添えてテストを失敗にする。
+    /// run loop を回すのは、`open -a` が送るイベントとウインドウの表示の更新を、待っている間にアプリが処理できるようにするため。
+    // timeout の既定の 15 秒は、CI の macOS runner でウインドウの最小化のアニメーションとページの読み込みが終わるのを待てる長さ
+    // (UI テストの既存の待ち時間 10〜20 秒に合わせた)。
+    private func waitUntil(_ description: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertTrue(condition(), description, file: file, line: line)
+    }
+
+    /// `open -a <このアプリ> <HTML>` を実行し、起動中のこのアプリにページを開かせる (agent が質問のページを開く時と同じ経路)。
+    private func openWithLaunchServices(_ page: URL) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-a", Bundle.main.bundlePath, page.path]
+        try process.run()
+        // open はこのアプリにイベントを送るため、終わるのを run loop を止めずに待つ。
+        waitUntil("open が終わる") { !process.isRunning }
+        XCTAssertEqual(process.terminationStatus, 0, "open が失敗した")
+    }
+
+    /// 題が title のページのタブが選ばれた質問のウインドウが画面に出ていて、アプリが前面にあることを確かめる。
+    private func assertQuestionWindowIsInFront(showing title: String, file: StaticString = #filePath, line: UInt = #line) {
+        waitUntil("質問のウインドウが画面に出ている", file: file, line: line) { !self.shownQuestionWindows().isEmpty }
+        waitUntil("アプリが前面になる", file: file, line: line) { NSApp.isActive }
+        waitUntil("開いたページのタブが選ばれている (ウインドウの題がページの題になる)", file: file, line: line) {
+            self.shownQuestionWindows().contains { $0.title.contains(title) }
+        }
+    }
+
+    func testOpeningAPageWhileAnotherAppIsInFrontBringsTheWindowToFront() throws {
+        try XCTUnwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first, "Finder が動いている").activate()
+        waitUntil("Finder を前面に出すと、アプリは前面でなくなる") { !NSApp.isActive }
+
+        try openWithLaunchServices(makePage(title: "Arrived in background"))
+
+        assertQuestionWindowIsInFront(showing: "Arrived in background")
+    }
+
+    func testOpeningAPageWhileTheWindowIsMinimizedBringsTheWindowBack() throws {
+        try XCTUnwrap(shownQuestionWindows().first).miniaturize(nil)
+        waitUntil("ウインドウを最小化すると、画面に出ているウインドウが無くなる") { self.shownQuestionWindows().isEmpty }
+
+        try openWithLaunchServices(makePage(title: "Arrived while minimized"))
+
+        assertQuestionWindowIsInFront(showing: "Arrived while minimized")
+    }
+
+    func testOpeningAPageWithTheWindowClosedShowsAWindowAgain() throws {
+        try XCTUnwrap(shownQuestionWindows().first).close()
+        waitUntil("ウインドウを閉じると、画面に出ているウインドウが無くなる") { self.shownQuestionWindows().isEmpty }
+
+        try openWithLaunchServices(makePage(title: "Arrived after close"))
+
+        assertQuestionWindowIsInFront(showing: "Arrived after close")
+    }
+}

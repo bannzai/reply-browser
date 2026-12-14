@@ -56,3 +56,7 @@ schemes:
       targets:
         - ReplyBrowserTests
         - ReplyBrowserUITests
+      # 単体テストはアプリのプロセスの中で動く。テストが開いたタブを、利用者のタブの保存先 (Application Support) に残さないため、
+      # テストの時だけ保存先を差し替える。
+      commandLineArguments:
+        "-ReplyBrowserStateDirectory /tmp/ReplyBrowserTests-state": true
