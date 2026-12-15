@@ -47,17 +47,23 @@ final class AppModel: ObservableObject {
         tabs.first { $0.id == selection }
     }
 
-    /// 質問ページを開く。同じファイルのタブが既にあれば、そのタブを選んでページを読み直す (冪等)。
-    func open(_ url: URL) {
+    /// 質問ページを開く。同じファイルのタブが既にあれば、タブを増やさずにそのページを読み直す (冪等)。
+    /// - Parameter keepingSelection: false なら開いたページのタブを選ぶ。true なら選んでいるタブを変えず、開いたページは一覧に並ぶだけにする
+    ///   (owner が読んでいるページを、後から届いたページで差し替えないため)。選んでいるタブが無い時は、true でも開いたページのタブを選ぶ。
+    func open(_ url: URL, keepingSelection: Bool = false) {
         let fileURL = url.standardizedFileURL
+        let opened: QuestionTab.ID
         if let existing = tabs.first(where: { $0.fileURL == fileURL }) {
             reloadCounts[existing.id, default: 0] += 1
-            selection = existing.id
-            return
+            opened = existing.id
+        } else {
+            let tab = QuestionTab(id: UUID(), fileURL: fileURL, title: fileURL.lastPathComponent, draft: "", copiedText: "")
+            tabs.append(tab)
+            opened = tab.id
         }
-        let tab = QuestionTab(id: UUID(), fileURL: fileURL, title: fileURL.lastPathComponent, draft: "", copiedText: "")
-        tabs.append(tab)
-        selection = tab.id
+        if !keepingSelection || selectedTab == nil {
+            selection = opened
+        }
         save()
     }
 

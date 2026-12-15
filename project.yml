@@ -56,3 +56,8 @@ schemes:
       targets:
         - ReplyBrowserTests
         - ReplyBrowserUITests
+      # 単体テストはアプリのプロセスの中で動く。テストが開いたタブを、利用者のタブの保存先 (Application Support) に残さないため、
+      # テストの時だけ保存先を、ビルドの成果物のディレクトリの下に差し替える。$(BUILT_PRODUCTS_DIR) は、Xcode がテストの起動の時に
+      # ビルドの設定の値へ展開する。
+      commandLineArguments:
+        '-ReplyBrowserStateDirectory "$(BUILT_PRODUCTS_DIR)/ReplyBrowserTests-state"': true

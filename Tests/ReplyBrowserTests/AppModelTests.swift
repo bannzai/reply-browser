@@ -41,6 +41,64 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.reloadCounts[tab.id], 1)
     }
 
+    func testOpenSelectsTheOpenedTab() throws {
+        let model = makeModel()
+        let second = try makePage("b")
+
+        model.open(try makePage("a"))
+        model.open(second)
+
+        XCTAssertEqual(model.selectedTab?.fileURL, second.standardizedFileURL)
+    }
+
+    func testOpenKeepingSelectionAddsTheTabWithoutChangingTheSelectedTab() throws {
+        let model = makeModel()
+        let reading = try makePage("a")
+        let arrived = try makePage("b")
+        model.open(reading)
+
+        model.open(arrived, keepingSelection: true)
+
+        XCTAssertEqual(model.tabs.map(\.fileURL), [reading.standardizedFileURL, arrived.standardizedFileURL])
+        XCTAssertEqual(model.selectedTab?.fileURL, reading.standardizedFileURL)
+    }
+
+    func testOpenKeepingSelectionSelectsTheOpenedTabWhenNoTabIsSelected() throws {
+        let model = makeModel()
+        let arrived = try makePage("a")
+
+        model.open(arrived, keepingSelection: true)
+
+        XCTAssertEqual(model.selectedTab?.fileURL, arrived.standardizedFileURL)
+    }
+
+    func testOpenKeepingSelectionReloadsAnAlreadyOpenPageWithoutSelectingIt() throws {
+        let model = makeModel()
+        let arrived = try makePage("a")
+        let reading = try makePage("b")
+        model.open(arrived)
+        model.open(reading)
+
+        model.open(arrived, keepingSelection: true)
+
+        XCTAssertEqual(model.tabs.count, 2)
+        XCTAssertEqual(model.reloadCounts[try XCTUnwrap(model.tabs.first).id], 1)
+        XCTAssertEqual(model.selectedTab?.fileURL, reading.standardizedFileURL)
+    }
+
+    func testATabOpenedKeepingSelectionSurvivesARestart() throws {
+        let reading = try makePage("a")
+        let arrived = try makePage("b")
+        let model = makeModel()
+        model.open(reading)
+        model.open(arrived, keepingSelection: true)
+
+        let restarted = makeModel()
+
+        XCTAssertEqual(restarted.tabs.map(\.fileURL), [reading.standardizedFileURL, arrived.standardizedFileURL])
+        XCTAssertEqual(restarted.selectedTab?.fileURL, reading.standardizedFileURL)
+    }
+
     func testSendWritesTheDraftAsAReplyAndClearsTheDraft() throws {
         let model = makeModel()
         let page = try makePage("a")
