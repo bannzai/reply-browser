@@ -28,6 +28,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let path = UserDefaults.standard.string(forKey: LaunchOption.openFile) {
             model.open(URL(fileURLWithPath: path))
         }
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(windowDidMiniaturize), name: NSWindow.didMiniaturizeNotification, object: nil)
+        center.addObserver(self, selector: #selector(windowDidDeminiaturize), name: NSWindow.didDeminiaturizeNotification, object: nil)
     }
 
     /// アプリが前面になった時刻。前面でない間は nil。
@@ -43,12 +46,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         activeSince = nil
     }
 
+    /// 質問のウインドウを最小化している間は true。
+    private var windowIsMinimized = false
+
+    /// 最小化した質問のウインドウが画面に戻った時刻。戻したことが無ければ nil。
+    private var windowRestoredAt: Date?
+
+    /// 質問のウインドウを最小化したことを覚える。
+    @objc private func windowDidMiniaturize(_ notification: Notification) {
+        guard (notification.object as? NSWindow)?.canBecomeMain == true else { return }
+        windowIsMinimized = true
+    }
+
+    /// 最小化した質問のウインドウが画面に戻った時刻を覚える。
+    @objc private func windowDidDeminiaturize(_ notification: Notification) {
+        guard (notification.object as? NSWindow)?.canBecomeMain == true else { return }
+        windowIsMinimized = false
+        windowRestoredAt = Date()
+    }
+
     /// `open -a ReplyBrowser <HTML>` と Finder の「このアプリケーションで開く」で渡されたファイルを開く。
     /// owner がページを読んでいる最中 (`ownerIsReading`) に届いたページは、一覧に足すだけで、表示しているページを変えない。
     func application(_ application: NSApplication, open urls: [URL]) {
         let keepingSelection = Self.ownerIsReading(
             activeSince: activeSince,
-            pageWindowIsShown: application.windows.contains { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized },
+            windowRestoredAt: windowRestoredAt,
+            pageWindowIsShown: !windowIsMinimized && application.windows.contains { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized },
             now: Date()
         )
         for url in urls where url.isFileURL {
@@ -58,21 +81,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// ページを受け取った時に、owner が今のページを読んでいる最中とみなすか。
-    /// アプリが `activationGrace` 秒より前から前面にあり、質問のウインドウが画面に出ている時に true を返す。
+    /// 質問のウインドウが画面に出ていて、アプリが前面になってからも、最小化したウインドウが画面に戻ってからも
+    /// `arrivalGrace` 秒以上が経っている時に true を返す。
     /// - Parameters:
     ///   - activeSince: アプリが前面になった時刻。前面でなければ nil。
+    ///   - windowRestoredAt: 最小化した質問のウインドウが画面に戻った時刻。戻したことが無ければ nil。
     ///   - pageWindowIsShown: 質問のウインドウが画面に出ているか (最小化・閉じている時は false)。
     ///   - now: ページを受け取った時刻。
-    nonisolated static func ownerIsReading(activeSince: Date?, pageWindowIsShown: Bool, now: Date) -> Bool {
+    nonisolated static func ownerIsReading(activeSince: Date?, windowRestoredAt: Date?, pageWindowIsShown: Bool, now: Date) -> Bool {
         guard let activeSince, pageWindowIsShown else { return false }
-        return now.timeIntervalSince(activeSince) >= activationGrace
+        return now.timeIntervalSince(max(activeSince, windowRestoredAt ?? activeSince)) >= arrivalGrace
     }
 
-    /// 前面になってからこの秒数が経つまでは、owner が読んでいる最中とみなさない。
-    // `open -a` は、ページを渡すのと一緒にアプリを前面にする。前面への切り替えがページより先に届くと、ほかのアプリを使っていた時に
-    // 届いたページでも、受け取った時点でアプリは前面にある。どちらが先に届くかを macOS は定めていないため、前面になった直後に
-    // 届いたページは、そのページを渡した `open -a` が前面にしたものとして扱う。
-    nonisolated static let activationGrace: TimeInterval = 1
+    /// アプリが前面になってから、または最小化したウインドウが画面に戻ってから、この秒数が経つまでは、owner が読んでいる最中とみなさない。
+    // `open -a` は、ページを渡すのと一緒にアプリを前面にし、最小化したウインドウを画面に戻す。macOS はそれらをページより先に行うため、
+    // ほかのアプリを使っていた時・ウインドウを最小化していた時に届いたページでも、受け取った時点でアプリは前面にあり、ウインドウは
+    // 画面に出ている (GitHub Actions の macOS で測ると、前面になってから 0.07〜0.12 秒後にページが届いた。
+    // https://github.com/bannzai/reply-browser/actions/runs/49424478530 )。その直後に届いたページは、そのページを渡した `open -a` が
+    // 前面にした・画面に戻したものとして扱う。
+    nonisolated static let arrivalGrace: TimeInterval = 1
 
     /// ウインドウを閉じてもアプリは終了しない。開いている質問ページを残し、次に開いたページを受けるため。
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

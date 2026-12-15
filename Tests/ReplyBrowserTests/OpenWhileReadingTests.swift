@@ -109,7 +109,7 @@ final class OpenWhileReadingTests: XCTestCase {
     }
 
     /// ほかのアプリを使っている時に届いたページを開き、そのページを owner が読んでいる最中 (アプリが前面になってから
-    /// `AppDelegate.activationGrace` 秒より長く経ち、ウインドウが出ている) の状態にする。開いたページを返す。
+    /// `AppDelegate.arrivalGrace` 秒より長く経ち、ウインドウが出ている) の状態にする。開いたページを返す。
     private func startReadingAPage() throws -> URL {
         try bringAnotherAppToFront()
         let reading = try makePage()
@@ -117,7 +117,7 @@ final class OpenWhileReadingTests: XCTestCase {
         waitUntil("ほかのアプリを使っている時に届いたページのタブが選ばれる") { self.savedTabs()?.selectedFileName == reading.lastPathComponent }
         waitUntil("ページを受け取ったアプリが前面になる") { NSApp.isActive }
         let readingSince = Date()
-        waitUntil("前面になってから、読んでいる最中とみなす秒数が経つ") { Date().timeIntervalSince(readingSince) > AppDelegate.activationGrace }
+        waitUntil("前面になってから、読んでいる最中とみなす秒数が経つ") { Date().timeIntervalSince(readingSince) > AppDelegate.arrivalGrace }
         return reading
     }
 
