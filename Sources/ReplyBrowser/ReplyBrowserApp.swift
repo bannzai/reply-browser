@@ -54,13 +54,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 質問のウインドウを最小化したことを覚える。
     @objc private func windowDidMiniaturize(_ notification: Notification) {
-        guard (notification.object as? NSWindow)?.canBecomeMain == true else { return }
+        // 最小化したウインドウは画面に無いため、canBecomeMain が false を返す。質問のウインドウかは、パネル (開くダイアログ等) でないことで見分ける。
+        guard notification.object is NSWindow, !(notification.object is NSPanel) else { return }
         windowIsMinimized = true
     }
 
     /// 最小化した質問のウインドウが画面に戻った時刻を覚える。
     @objc private func windowDidDeminiaturize(_ notification: Notification) {
-        guard (notification.object as? NSWindow)?.canBecomeMain == true else { return }
+        guard notification.object is NSWindow, !(notification.object is NSPanel) else { return }
         windowIsMinimized = false
         windowRestoredAt = Date()
     }
