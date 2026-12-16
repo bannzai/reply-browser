@@ -67,4 +67,29 @@ final class ReplyFilesTests: XCTestCase {
 
         XCTAssertThrowsError(try ReplyFiles.writeReply("返信", for: missing))
     }
+
+    func testIsClosedIsTrueOnlyForAMarkerLaterThanTheGivenTime() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        let openedAt = ReplyFiles.timestamp(opened)
+        XCTAssertFalse(ReplyFiles.isClosed(html, after: openedAt), "閉じた印が無い")
+
+        try ReplyFiles.writeClosedMarker(for: html, now: opened.addingTimeInterval(-0.5))
+        XCTAssertFalse(ReplyFiles.isClosed(html, after: openedAt), "開く前の閉じた印")
+        try ReplyFiles.writeClosedMarker(for: html, now: opened)
+        try ReplyFiles.writeClosedMarker(for: html, now: opened)
+        XCTAssertFalse(ReplyFiles.isClosed(html, after: openedAt), "開いた時刻と同じ時刻の閉じた印 (同じ時刻の 2 つ目は名前に連番が付く)")
+        try ReplyFiles.writeReply("返信は閉じた印ではない", for: html, now: opened.addingTimeInterval(1))
+        XCTAssertFalse(ReplyFiles.isClosed(html, after: openedAt))
+
+        try ReplyFiles.writeClosedMarker(for: html, now: opened.addingTimeInterval(0.5))
+        XCTAssertTrue(ReplyFiles.isClosed(html, after: openedAt))
+    }
+
+    func testIsClosedIgnoresTheMarkersOfAnotherPageInTheSameDirectory() throws {
+        let other = directory.appendingPathComponent("question2.html")
+        try Data().write(to: other)
+        try ReplyFiles.writeClosedMarker(for: other, now: Date(timeIntervalSince1970: 3_000))
+
+        XCTAssertFalse(ReplyFiles.isClosed(html, after: ReplyFiles.timestamp(Date(timeIntervalSince1970: 2_000))))
+    }
 }

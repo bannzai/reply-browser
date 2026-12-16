@@ -50,6 +50,17 @@ enum ReplyFiles {
             .map { directory.appendingPathComponent($0) }
     }
 
+    /// ページに、`timestamp` の形の時刻 `openedAt` より後の閉じた印があるか。
+    ///
+    /// 閉じた印の名前の時刻の部分を文字列として比べる (`timestamp` の形は、文字列の順が時刻の順になる)。
+    /// 同じ時刻の 2 つ目からの印に付く連番は比べない。
+    static func isClosed(_ html: URL, after openedAt: String) -> Bool {
+        let prefix = "\(stem(html)).\(Kind.closed.rawValue)-"
+        return files(.closed, for: html).contains { marker in
+            marker.deletingPathExtension().lastPathComponent.dropFirst(prefix.count).prefix(openedAt.count) > openedAt
+        }
+    }
+
     private static func stem(_ html: URL) -> String {
         html.deletingPathExtension().lastPathComponent
     }
