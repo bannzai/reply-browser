@@ -54,14 +54,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 質問のウインドウを最小化したことを覚える。
     @objc private func windowDidMiniaturize(_ notification: Notification) {
-        // 最小化したウインドウは画面に無いため、canBecomeMain が false を返す。質問のウインドウかは、パネル (開くダイアログ等) でないことで見分ける。
-        guard notification.object is NSWindow, !(notification.object is NSPanel) else { return }
+        guard let window = notification.object as? NSWindow, Self.isPageWindow(window) else { return }
         windowIsMinimized = true
     }
 
     /// 最小化した質問のウインドウが画面に戻った時刻を覚える。
     @objc private func windowDidDeminiaturize(_ notification: Notification) {
-        guard notification.object is NSWindow, !(notification.object is NSPanel) else { return }
+        guard let window = notification.object as? NSWindow, Self.isPageWindow(window) else { return }
         windowIsMinimized = false
         windowRestoredAt = Date()
     }
@@ -70,8 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// owner がページを読んでいる最中 (`ownerIsReading`) に届いたページは、一覧に足すだけで、表示しているページもウインドウも変えない。
     /// 質問のウインドウを最小化している時・閉じている時は、ウインドウを画面に出す。
     func application(_ application: NSApplication, open urls: [URL]) {
-        // 最小化したウインドウは canBecomeMain が false を返すため、最小化できるウインドウであることで質問のウインドウを見分ける。
-        let pageWindow = application.windows.first { !($0 is NSPanel) && $0.styleMask.contains(.miniaturizable) }
+        let pageWindow = application.windows.first(where: Self.isPageWindow)
         let keepingSelection = Self.ownerIsReading(
             activeSince: activeSince,
             windowRestoredAt: windowRestoredAt,
@@ -88,6 +86,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pageWindow.makeKeyAndOrderFront(nil)
         }
         application.activate(ignoringOtherApps: true)
+    }
+
+    /// window が質問のウインドウか。最小化している時・閉じている時も true を返す。
+    // 最小化したウインドウは canBecomeMain が false を返すため、最小化できるウインドウであることで見分ける
+    // (開くダイアログ等のパネルと、文字入力の候補を出すシステムのウインドウは最小化できない)。
+    static func isPageWindow(_ window: NSWindow) -> Bool {
+        !(window is NSPanel) && window.styleMask.contains(.miniaturizable)
     }
 
     /// ページを受け取った時に、owner が今のページを読んでいる最中とみなすか。

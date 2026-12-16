@@ -64,10 +64,8 @@ final class OpenWhileReadingTests: XCTestCase {
     }
 
     /// 質問のウインドウ。最小化している時・閉じている時も返す。
-    // 最小化したウインドウは canBecomeMain が false を返すため、最小化できるウインドウであることで見分ける
-    // (開くダイアログ等のパネルと、文字入力の候補を出すシステムのウインドウは最小化できない)。
     private func pageWindow() -> NSWindow? {
-        NSApp.windows.first { !($0 is NSPanel) && $0.styleMask.contains(.miniaturizable) }
+        NSApp.windows.first(where: AppDelegate.isPageWindow)
     }
 
     /// アプリが保存したタブの一覧。まだ保存されていなければ nil。
