@@ -101,4 +101,15 @@ final class ReplyFilesTests: XCTestCase {
 
         XCTAssertFalse(ReplyFiles.isClosed(html: html, openedAt: ReplyFiles.timestamp(Date(timeIntervalSince1970: 2_000))))
     }
+
+    func testFilesIgnoresRepliesOfAnotherPageWhoseNameStartsWithTheReplyPrefix() throws {
+        let other = directory.appendingPathComponent("question.reply-x.html")
+        try Data().write(to: other)
+        try ReplyFiles.writeReply("別のページへの返信", for: other, now: Date(timeIntervalSince1970: 3_000))
+
+        XCTAssertEqual(
+            [try ReplyFiles.writeReply("このページへの返信", for: html, now: Date(timeIntervalSince1970: 3_000)).lastPathComponent],
+            ReplyFiles.files(.reply, for: html).map(\.lastPathComponent)
+        )
+    }
 }
