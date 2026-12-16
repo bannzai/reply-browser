@@ -54,31 +54,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 質問のウインドウを最小化したことを覚える。
     @objc private func windowDidMiniaturize(_ notification: Notification) {
-        // 最小化したウインドウは画面に無いため、canBecomeMain が false を返す。質問のウインドウかは、パネル (開くダイアログ等) でないことで見分ける。
-        guard notification.object is NSWindow, !(notification.object is NSPanel) else { return }
+        guard let window = notification.object as? NSWindow, Self.isPageWindow(window) else { return }
         windowIsMinimized = true
     }
 
     /// 最小化した質問のウインドウが画面に戻った時刻を覚える。
     @objc private func windowDidDeminiaturize(_ notification: Notification) {
-        guard notification.object is NSWindow, !(notification.object is NSPanel) else { return }
+        guard let window = notification.object as? NSWindow, Self.isPageWindow(window) else { return }
         windowIsMinimized = false
         windowRestoredAt = Date()
     }
 
     /// `open -a ReplyBrowser <HTML>` と Finder の「このアプリケーションで開く」で渡されたファイルを開く。
-    /// owner がページを読んでいる最中 (`ownerIsReading`) に届いたページは、一覧に足すだけで、表示しているページを変えない。
+    /// owner がページを読んでいる最中 (`ownerIsReading`) に届いたページは、一覧に足すだけで、表示しているページもウインドウも変えない。
+    /// 質問のウインドウを最小化している時・閉じている時は、ウインドウを画面に出す。
     func application(_ application: NSApplication, open urls: [URL]) {
+        let pageWindow = application.windows.first(where: Self.isPageWindow)
         let keepingSelection = Self.ownerIsReading(
             activeSince: activeSince,
             windowRestoredAt: windowRestoredAt,
-            pageWindowIsShown: !windowIsMinimized && application.windows.contains { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized },
+            // 質問のウインドウがまだ無い時は、読んでいるページが画面に無いため、出ていないものとして扱う。
+            pageWindowIsShown: !windowIsMinimized && pageWindow.map { $0.isVisible && !$0.isMiniaturized } ?? false,
             now: Date()
         )
         for url in urls where url.isFileURL {
             model.open(url, keepingSelection: keepingSelection)
         }
+        if let pageWindow, pageWindow.isMiniaturized {
+            pageWindow.deminiaturize(nil)
+        } else if let pageWindow, !pageWindow.isVisible {
+            pageWindow.makeKeyAndOrderFront(nil)
+        }
         application.activate(ignoringOtherApps: true)
+    }
+
+    /// window が質問のウインドウか。最小化している時・閉じている時も true を返す。
+    // 最小化したウインドウは canBecomeMain が false を返すため、最小化できるウインドウであることで見分ける
+    // (開くダイアログ等のパネルと、文字入力の候補を出すシステムのウインドウは最小化できない)。
+    static func isPageWindow(_ window: NSWindow) -> Bool {
+        !(window is NSPanel) && window.styleMask.contains(.miniaturizable)
     }
 
     /// ページを受け取った時に、owner が今のページを読んでいる最中とみなすか。
@@ -120,13 +134,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct ReplyBrowserApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
+    /// 質問のウインドウを 1 度でも作ったか。作った後のウインドウは、閉じても最小化しても残る。
+    @State private var pageWindowWasCreated = false
+
     var body: some Scene {
         Window("Reply Browser", id: "main") {
             ContentView()
                 .environmentObject(delegate.model)
                 .frame(minWidth: 900, minHeight: 600)
+                .onAppear { pageWindowWasCreated = true }
         }
         .defaultSize(width: 1280, height: 860)
+        // 質問のウインドウを作った後は、ウインドウの scene に、外から届いたファイルを受けさせない。受けさせると、SwiftUI はページが届くたびに、
+        // 画面に出ているウインドウを閉じて出し直し、ウインドウが一度消えてから現れる (GitHub Actions の macOS 26 で、ページが届くたびに
+        // NSWindowWillClose → NSWindowDidOrderOffScreen → NSWindowDidBecomeKey の通知が `application(_:open:)` より前に並ぶのを記録した。
+        // https://github.com/bannzai/reply-browser/actions/runs/49717418757 )。作った後のウインドウを画面に出すのは
+        // `AppDelegate.application(_:open:)` が行う。ウインドウを作る前 (アプリが起動していない時に `open -a` でページを渡された時) は、
+        // scene に受けさせてウインドウを作らせる (受けさせないと、起動したアプリにウインドウが出ない。
+        // https://github.com/bannzai/reply-browser/actions/runs/49724347832 の testAPageOpenedWhileTheAppIsNotRunningIsShownInAWindow の失敗)。
+        .handlesExternalEvents(matching: pageWindowWasCreated ? [] : ["*"])
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("開く…") { delegate.chooseFiles() }

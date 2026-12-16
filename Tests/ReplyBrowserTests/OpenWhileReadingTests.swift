@@ -38,12 +38,11 @@ final class OpenWhileReadingTests: XCTestCase {
         )
         root = FileManager.default.temporaryDirectory.appendingPathComponent("OpenWhileReadingTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        for window in NSApp.windows where window.canBecomeMain {
-            if window.isMiniaturized {
-                window.deminiaturize(nil)
-            }
-            window.makeKeyAndOrderFront(nil)
+        let window = try XCTUnwrap(pageWindow(), "質問のウインドウがある")
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
         }
+        window.makeKeyAndOrderFront(nil)
         waitUntil("テストの始まりに、質問のウインドウが画面に出ている") { self.pageWindowIsShown() }
     }
 
@@ -61,7 +60,12 @@ final class OpenWhileReadingTests: XCTestCase {
 
     /// 質問のウインドウが画面に出ているか。最小化したウインドウと閉じたウインドウは数えない。
     private func pageWindowIsShown() -> Bool {
-        NSApp.windows.contains { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized }
+        pageWindow().map { $0.isVisible && !$0.isMiniaturized } ?? false
+    }
+
+    /// 質問のウインドウ。最小化している時・閉じている時も返す。
+    private func pageWindow() -> NSWindow? {
+        NSApp.windows.first(where: AppDelegate.isPageWindow)
     }
 
     /// アプリが保存したタブの一覧。まだ保存されていなければ nil。
@@ -149,14 +153,44 @@ final class OpenWhileReadingTests: XCTestCase {
     /// アプリが前面にあっても、ウインドウを最小化している時に届いたページは、そのタブが選ばれる (読んでいるページが画面に無いため)。
     func testAPageThatArrivesWhileTheWindowIsMinimizedIsSelected() throws {
         _ = try startReadingAPage()
-        for window in NSApp.windows where window.canBecomeMain {
-            window.miniaturize(nil)
-        }
+        try XCTUnwrap(pageWindow()).miniaturize(nil)
         waitUntil("ウインドウを最小化すると、画面に出ているウインドウが無くなる") { !self.pageWindowIsShown() }
 
         let arrived = try makePage()
         try openWithLaunchServices(arrived)
 
         waitUntil("最小化している時に届いたページのタブが選ばれる") { self.savedTabs()?.selectedFileName == arrived.lastPathComponent }
+        waitUntil("最小化していたウインドウが画面に戻る") { self.pageWindowIsShown() }
+    }
+
+    /// owner がページを読んでいる最中に届いたページは、ウインドウを閉じ直さない (閉じて出し直すと、画面が一度消えてから現れる)。
+    func testAPageThatArrivesWhileThePageIsBeingReadDoesNotCloseAndReshowTheWindow() throws {
+        _ = try startReadingAPage()
+        let window = try XCTUnwrap(pageWindow())
+        var changes: [String] = []
+        let observers = [NSWindow.willCloseNotification, NSWindow.didResignKeyNotification, NSWindow.didResignMainNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: nil) { changes.append($0.name.rawValue) }
+        }
+        defer { observers.forEach(NotificationCenter.default.removeObserver) }
+
+        try openWithLaunchServices(makePage())
+        let arrivedAt = Date()
+        waitUntil("ページが届いてから 1 秒、ウインドウの動きを見る") { Date().timeIntervalSince(arrivedAt) > 1 }
+
+        XCTAssertEqual(changes, [], stateDescription())
+        XCTAssertTrue(window.isVisible && window.isKeyWindow, stateDescription())
+    }
+
+    /// ウインドウを閉じている時に届いたページは、そのタブが選ばれ、ウインドウが画面に出る。
+    func testAPageThatArrivesWhileTheWindowIsClosedIsSelectedAndShowsTheWindow() throws {
+        _ = try startReadingAPage()
+        try XCTUnwrap(pageWindow()).performClose(nil)
+        waitUntil("ウインドウを閉じると、画面に出ているウインドウが無くなる") { !self.pageWindowIsShown() }
+
+        let arrived = try makePage()
+        try openWithLaunchServices(arrived)
+
+        waitUntil("閉じている時に届いたページのタブが選ばれる") { self.savedTabs()?.selectedFileName == arrived.lastPathComponent }
+        waitUntil("閉じていたウインドウが画面に出る") { self.pageWindowIsShown() }
     }
 }

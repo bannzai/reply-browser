@@ -112,6 +112,27 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertEqual(files(in: directory, containing: ".closed-").count, 1)
     }
 
+    /// アプリが起動していない時に `open -a <アプリ> <HTML>` で渡したページは、起動したアプリのウインドウに出る (agent が質問のページを開く時と同じ経路)。
+    func testAPageOpenedWhileTheAppIsNotRunningIsShownInAWindow() throws {
+        let app = XCUIApplication()
+        app.terminate()
+        let open = Process()
+        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        open.arguments = [
+            "-a", Bundle(for: Self.self).bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("ReplyBrowser.app").path,
+            try makePage(title: "Cold start question").path, "--args", "-ReplyBrowserStateDirectory", stateDirectory.path, "-ApplePersistenceIgnoreState", "YES",
+        ]
+        try open.run()
+        open.waitUntilExit()
+        XCTAssertEqual(open.terminationStatus, 0)
+        defer { app.terminate() }
+
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "open がアプリを起動して前面に出す")
+        XCTAssertTrue(app.outlines.staticTexts["Cold start question"].waitForExistence(timeout: 20), "ウインドウのサイドバーにページの題が出る")
+        XCTAssertTrue(app.webViews.buttons["Copy response"].waitForExistence(timeout: 20), "ウインドウにページが出る")
+    }
+
     func testOpenTabsAndDraftsComeBackAfterRelaunch() throws {
         let page = try makePage(title: "Kept question")
         let first = launch(opening: page)
