@@ -67,16 +67,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// `open -a ReplyBrowser <HTML>` と Finder の「このアプリケーションで開く」で渡されたファイルを開く。
-    /// owner がページを読んでいる最中 (`ownerIsReading`) に届いたページは、一覧に足すだけで、表示しているページを変えない。
+    /// owner がページを読んでいる最中 (`ownerIsReading`) に届いたページは、一覧に足すだけで、表示しているページもウインドウも変えない。
+    /// 質問のウインドウを最小化している時・閉じている時は、ウインドウを画面に出す。
     func application(_ application: NSApplication, open urls: [URL]) {
+        // 最小化したウインドウは canBecomeMain が false を返すため、最小化できるウインドウであることで質問のウインドウを見分ける。
+        let pageWindow = application.windows.first { !($0 is NSPanel) && $0.styleMask.contains(.miniaturizable) }
         let keepingSelection = Self.ownerIsReading(
             activeSince: activeSince,
             windowRestoredAt: windowRestoredAt,
-            pageWindowIsShown: !windowIsMinimized && application.windows.contains { $0.canBecomeMain && $0.isVisible && !$0.isMiniaturized },
+            // 質問のウインドウがまだ無い時は、読んでいるページが画面に無いため、出ていないものとして扱う。
+            pageWindowIsShown: !windowIsMinimized && pageWindow.map { $0.isVisible && !$0.isMiniaturized } ?? false,
             now: Date()
         )
         for url in urls where url.isFileURL {
             model.open(url, keepingSelection: keepingSelection)
+        }
+        if let pageWindow, pageWindow.isMiniaturized {
+            pageWindow.deminiaturize(nil)
+        } else if let pageWindow, !pageWindow.isVisible {
+            pageWindow.makeKeyAndOrderFront(nil)
         }
         application.activate(ignoringOtherApps: true)
     }
@@ -127,6 +136,11 @@ struct ReplyBrowserApp: App {
                 .frame(minWidth: 900, minHeight: 600)
         }
         .defaultSize(width: 1280, height: 860)
+        // ウインドウの scene に、外から届いたファイルを受けさせない。受けさせると、SwiftUI はページが届くたびに、画面に出ているウインドウを
+        // 閉じて出し直し、ウインドウが一度消えてから現れる (GitHub Actions の macOS 26 で、ページが届くたびに NSWindowWillClose →
+        // NSWindowDidOrderOffScreen → NSWindowDidBecomeKey の通知が `application(_:open:)` より前に並ぶのを記録した。
+        // https://github.com/bannzai/reply-browser/actions/runs/49717418757 )。ウインドウを画面に出すのは `AppDelegate.application(_:open:)` が行う。
+        .handlesExternalEvents(matching: [])
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("開く…") { delegate.chooseFiles() }
