@@ -53,11 +53,14 @@ enum ReplyFiles {
     /// ページに、`timestamp` の形の時刻 `openedAt` より後の閉じた印があるか。
     ///
     /// 閉じた印の名前の時刻の部分を文字列として比べる (`timestamp` の形は、文字列の順が時刻の順になる)。
-    /// 同じ時刻の 2 つ目からの印に付く連番は比べない。
-    static func isClosed(_ html: URL, after openedAt: String) -> Bool {
+    /// 同じ時刻の 2 つ目からの印に付く連番は比べない。名前の時刻の部分が `timestamp` の形でないファイル
+    /// (名前が `<このページの名前>.closed-` で始まる別のページに付いたファイル) は、このページの閉じた印として数えない。
+    static func isClosed(html: URL, openedAt: String) -> Bool {
         let prefix = "\(stem(html)).\(Kind.closed.rawValue)-"
         return files(.closed, for: html).contains { marker in
-            marker.deletingPathExtension().lastPathComponent.dropFirst(prefix.count).prefix(openedAt.count) > openedAt
+            let suffix = marker.deletingPathExtension().lastPathComponent.dropFirst(prefix.count)
+            return suffix.range(of: #"^\d{8}-\d{6}-\d{3}(-\d+)?$"#, options: .regularExpression) != nil
+                && suffix.prefix(openedAt.count) > openedAt
         }
     }
 

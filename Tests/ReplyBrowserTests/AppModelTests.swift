@@ -328,6 +328,37 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(AppModel(stateDirectory: stateDirectory).tabs.map(\.fileURL), [stillOpen.standardizedFileURL], "外したことを保存する")
     }
 
+    func testSyncWithdrawsTheCloseConfirmationOfATabClosedOutsideTheApp() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let closedOutside = try makePage("a")
+        model.open(closedOutside)
+        model.open(try makePage("b"))
+        model.setDraft("書きかけ", for: model.tabs[0].id)
+        model.requestClose(model.tabs[0].id)
+        XCTAssertEqual(model.closeConfirmation, model.tabs[0].id)
+        try ReplyFiles.writeClosedMarker(for: closedOutside, now: clock.now.addingTimeInterval(1))
+
+        model.syncWithFiles()
+
+        XCTAssertNil(model.closeConfirmation, "一覧に無いタブの確認を残さない")
+    }
+
+    func testSyncKeepsTheCloseConfirmationOfATabThatIsStillOpen() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let closedOutside = try makePage("a")
+        model.open(closedOutside)
+        model.open(try makePage("b"))
+        model.setDraft("書きかけ", for: model.tabs[1].id)
+        model.requestClose(model.tabs[1].id)
+        try ReplyFiles.writeClosedMarker(for: closedOutside, now: clock.now.addingTimeInterval(1))
+
+        model.syncWithFiles()
+
+        XCTAssertEqual(model.closeConfirmation, model.tabs[0].id, "ほかのタブが外で閉じられても、開いているタブの確認は残す")
+    }
+
     func testSyncKeepsATabWhoseClosedMarkerIsFromBeforeItWasOpened() throws {
         let clock = Clock()
         let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })

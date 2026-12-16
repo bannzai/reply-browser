@@ -14,16 +14,10 @@ struct QuestionTab: Identifiable, Codable, Equatable {
     /// タブを開いた時刻 (`ReplyFiles.timestamp` の形)。これより後の時刻の閉じた印があるページは、アプリの外で閉じられたものとして扱う。
     /// この値を持たない版が保存した状態から読んだ時は空で、`AppModel` が読み込んだ時刻で埋める。
     var openedAt: String
+}
 
-    init(id: UUID, fileURL: URL, title: String, draft: String, copiedText: String, openedAt: String) {
-        self.id = id
-        self.fileURL = fileURL
-        self.title = title
-        self.draft = draft
-        self.copiedText = copiedText
-        self.openedAt = openedAt
-    }
-
+extension QuestionTab {
+    /// `openedAt` を持たない版が保存した状態も読む。extension に置くのは、自動で作られる全プロパティの init を残すため。
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
@@ -190,15 +184,15 @@ final class AppModel: ObservableObject {
             errorMessage = "閉じた印のファイルを作れませんでした: \(error.localizedDescription)"
             return
         }
-        remove(at: index)
+        removeTab(index: index)
     }
 
     /// アプリの外 (同じファイルの決まりで返信と閉じた印を書く、ほかの画面) で起きたことを、開いているタブへ写す。
     /// タブを開いた後の閉じた印があるページのタブを、閉じた印を足さずに一覧から外し、返信の数が変わっていれば表示を更新させる。
     func syncWithFiles() {
-        for tab in tabs where ReplyFiles.isClosed(tab.fileURL, after: tab.openedAt) {
+        for tab in tabs where ReplyFiles.isClosed(html: tab.fileURL, openedAt: tab.openedAt) {
             guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { continue }
-            remove(at: index)
+            removeTab(index: index)
         }
         let replyCounts = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, replyCount(for: $0)) })
         if replyCounts != syncedReplyCounts {
@@ -207,11 +201,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// タブを一覧から外し、選んでいたタブなら隣のタブを選ぶ。
-    private func remove(at index: Int) {
+    /// タブを一覧から外し、選んでいたタブなら隣のタブを選ぶ。そのタブを閉じる確認を出していれば取り下げる。
+    private func removeTab(index: Int) {
         let id = tabs[index].id
         tabs.remove(at: index)
         reloadCounts[id] = nil
+        if closeConfirmation == id {
+            closeConfirmation = nil
+        }
         if selection == id {
             selection = tabs.indices.contains(index) ? tabs[index].id : tabs.last?.id
         }
