@@ -4,6 +4,11 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
 
+    /// アプリの外で書かれた返信と閉じた印を見に行く間隔 (秒)。
+    // 質問した側が閉じた印を見に行く既定の間隔 (bannzai/castle の owner-question の OWNER_QUESTION_POLL_SECONDS の既定 2 秒) に合わせる。
+    // 読むのは開いているタブのディレクトリの一覧だけ。
+    static let fileSyncInterval: TimeInterval = 2
+
     var body: some View {
         NavigationSplitView {
             TabListView()
@@ -61,6 +66,9 @@ struct ContentView: View {
             Button("OK") {}
         } message: { message in
             Text(message)
+        }
+        .onReceive(Timer.publish(every: Self.fileSyncInterval, on: .main, in: .common).autoconnect()) { _ in
+            model.syncWithFiles()
         }
     }
 }

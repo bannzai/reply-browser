@@ -11,6 +11,23 @@ struct QuestionTab: Identifiable, Codable, Equatable {
     var draft: String
     /// ページがクリップボードへ書こうとして返信欄に入った、最後の文。ページが書き直した時に、前の文と入れ替えるために持つ。
     var copiedText: String
+    /// タブを開いた時刻 (`ReplyFiles.timestamp` の形)。これより後の時刻の閉じた印があるページは、アプリの外で閉じられたものとして扱う。
+    /// この値を持たない版が保存した状態から読んだ時は空で、`AppModel` が読み込んだ時刻で埋める。
+    var openedAt: String
+}
+
+extension QuestionTab {
+    /// `openedAt` を持たない版が保存した状態も読む。extension に置くのは、自動で作られる全プロパティの init を残すため。
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        fileURL = try container.decode(URL.self, forKey: .fileURL)
+        title = try container.decode(String.self, forKey: .title)
+        draft = try container.decode(String.self, forKey: .draft)
+        copiedText = try container.decode(String.self, forKey: .copiedText)
+        // 空は「開いた時刻が分からない」の印。どの時刻の閉じた印とも比べられない値にして、前の回の閉じた印で外さない。
+        openedAt = try container.decodeIfPresent(String.self, forKey: .openedAt) ?? ""
+    }
 }
 
 /// アプリを終了しても質問ページを失わないために、ファイルへ保存する状態。
@@ -35,6 +52,8 @@ final class AppModel: ObservableObject {
 
     private let stateFile: URL
     private let now: () -> Date
+    /// `syncWithFiles` が最後に数えた、タブごとの返信の数。アプリの外で返信が書かれたことを表示へ伝えるために比べる。
+    private var syncedReplyCounts: [QuestionTab.ID: Int] = [:]
 
     /// - Parameter stateDirectory: 開いているタブを保存するディレクトリ。
     init(stateDirectory: URL, now: @escaping () -> Date = Date.init) {
@@ -51,13 +70,18 @@ final class AppModel: ObservableObject {
     /// - Parameter keepingSelection: false なら開いたページのタブを選ぶ。true なら選んでいるタブを変えず、開いたページは一覧に並ぶだけにする
     ///   (owner が読んでいるページを、後から届いたページで差し替えないため)。選んでいるタブが無い時は、true でも開いたページのタブを選ぶ。
     func open(_ url: URL, keepingSelection: Bool = false) {
+        // アプリの外で閉じられたページを開き直した時に、残っているタブを読み直すのではなく、新しいタブとして開くため。
+        syncWithFiles()
         let fileURL = url.standardizedFileURL
         let opened: QuestionTab.ID
         if let existing = tabs.first(where: { $0.fileURL == fileURL }) {
             reloadCounts[existing.id, default: 0] += 1
             opened = existing.id
         } else {
-            let tab = QuestionTab(id: UUID(), fileURL: fileURL, title: fileURL.lastPathComponent, draft: "", copiedText: "")
+            let tab = QuestionTab(
+                id: UUID(), fileURL: fileURL, title: fileURL.lastPathComponent, draft: "", copiedText: "",
+                openedAt: ReplyFiles.timestamp(now())
+            )
             tabs.append(tab)
             opened = tab.id
         }
@@ -115,10 +139,15 @@ final class AppModel: ObservableObject {
     }
 
     /// 返信欄の文を返信のファイルに書き、返信欄を空にする。空の返信欄では何もしない。
+    /// ほかの画面で閉じられたページには書かず、送れなかったことを `errorMessage` に出す (閉じた印より後の返信を agent は読まないため)。
     /// - Returns: 返信欄が空か、ファイルに書けた時に true。
     @discardableResult
     func send(_ id: QuestionTab.ID) -> Bool {
-        guard let tab = tabs.first(where: { $0.id == id }) else { return false }
+        syncWithFiles()
+        guard let tab = tabs.first(where: { $0.id == id }) else {
+            errorMessage = "このページはほかの画面で閉じられたため、返信を送れませんでした"
+            return false
+        }
         guard !tab.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
         do {
             try ReplyFiles.writeReply(tab.draft, for: tab.fileURL, now: now())
@@ -150,8 +179,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// タブを閉じ、閉じた印のファイルを作る。未送信の返信は捨てる。
+    /// タブを閉じ、閉じた印のファイルを作る。未送信の返信は捨てる。ほかの画面で閉じられたページには、閉じた印を足さない。
     func close(_ id: QuestionTab.ID) {
+        syncWithFiles()
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let tab = tabs[index]
         do {
@@ -160,8 +190,31 @@ final class AppModel: ObservableObject {
             errorMessage = "閉じた印のファイルを作れませんでした: \(error.localizedDescription)"
             return
         }
+        removeTab(index: index)
+    }
+
+    /// アプリの外 (同じファイルの決まりで返信と閉じた印を書く、ほかの画面) で起きたことを、開いているタブへ写す。
+    /// タブを開いた後の閉じた印があるページのタブを、閉じた印を足さずに一覧から外し、返信の数が変わっていれば表示を更新させる。
+    func syncWithFiles() {
+        for tab in tabs where ReplyFiles.isClosed(html: tab.fileURL, openedAt: tab.openedAt) {
+            guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { continue }
+            removeTab(index: index)
+        }
+        let replyCounts = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, replyCount(for: $0)) })
+        if replyCounts != syncedReplyCounts {
+            syncedReplyCounts = replyCounts
+            objectWillChange.send()
+        }
+    }
+
+    /// タブを一覧から外し、選んでいたタブなら隣のタブを選ぶ。そのタブを閉じる確認を出していれば取り下げる。
+    private func removeTab(index: Int) {
+        let id = tabs[index].id
         tabs.remove(at: index)
         reloadCounts[id] = nil
+        if closeConfirmation == id {
+            closeConfirmation = nil
+        }
         if selection == id {
             selection = tabs.indices.contains(index) ? tabs[index].id : tabs.last?.id
         }
@@ -181,7 +234,13 @@ final class AppModel: ObservableObject {
         guard let data = try? Data(contentsOf: stateFile),
               let state = try? JSONDecoder().decode(SavedState.self, from: data) else { return }
         // HTML が消えたページ (作業ディレクトリごと消された等) は表示も返信もできないため、一覧に戻さない。
-        tabs = state.tabs.filter { FileManager.default.fileExists(atPath: $0.fileURL.path) }
+        let restoredAt = ReplyFiles.timestamp(now())
+        tabs = state.tabs.filter { FileManager.default.fileExists(atPath: $0.fileURL.path) }.map { tab in
+            guard tab.openedAt.isEmpty else { return tab }
+            var tab = tab
+            tab.openedAt = restoredAt
+            return tab
+        }
         selection = tabs.contains { $0.id == state.selection } ? state.selection : tabs.first?.id
     }
 

@@ -40,14 +40,32 @@ enum ReplyFiles {
     }
 
     /// ページに付いたファイルを、名前の順 (= 時刻の順) で返す。
+    ///
+    /// 名前の時刻の部分が `timestamp` の形 (同じ時刻の 2 つ目からは連番付き) でないファイルは返さない
+    /// (名前が `<このページの名前>.<種類>-` で始まる別のページに付いたファイルを、このページのものとして数えないため)。
     static func files(_ kind: Kind, for html: URL) -> [URL] {
         let directory = html.deletingLastPathComponent()
         let prefix = "\(stem(html)).\(kind.rawValue)-"
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         return names
-            .filter { $0.hasPrefix(prefix) && $0.hasSuffix(".txt") }
+            .filter {
+                $0.hasPrefix(prefix)
+                    && $0.dropFirst(prefix.count)
+                    .range(of: #"^\d{8}-\d{6}-\d{3}(-\d+)?\.txt$"#, options: .regularExpression) != nil
+            }
             .sorted()
             .map { directory.appendingPathComponent($0) }
+    }
+
+    /// ページに、`timestamp` の形の時刻 `openedAt` より後の閉じた印があるか。
+    ///
+    /// 閉じた印の名前の時刻の部分を文字列として比べる (`timestamp` の形は、文字列の順が時刻の順になる)。
+    /// 同じ時刻の 2 つ目からの印に付く連番は比べない。
+    static func isClosed(html: URL, openedAt: String) -> Bool {
+        let prefix = "\(stem(html)).\(Kind.closed.rawValue)-"
+        return files(.closed, for: html).contains { marker in
+            marker.lastPathComponent.dropFirst(prefix.count).prefix(openedAt.count) > openedAt
+        }
     }
 
     private static func stem(_ html: URL) -> String {

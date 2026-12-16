@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import ReplyBrowser
 
@@ -301,5 +302,176 @@ final class AppModelTests: XCTestCase {
         model.receiveCopiedText("2 回目", for: id)
 
         XCTAssertEqual(model.tabs.first?.draft, "2 回目")
+    }
+
+    /// テストが進める時計。`AppModel` に渡して、タブを開いた時刻と閉じた印の時刻の前後を決める。
+    private final class Clock {
+        /// `AppModel` が今の時刻として読む値。
+        var now = Date(timeIntervalSince1970: 1_000_000)
+    }
+
+    func testSyncRemovesATabClosedOutsideTheAppWithoutAddingAMarker() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let closedOutside = try makePage("a")
+        let stillOpen = try makePage("b")
+        model.open(closedOutside)
+        model.open(stillOpen)
+        model.selection = model.tabs[0].id
+        try ReplyFiles.writeClosedMarker(for: closedOutside, now: clock.now.addingTimeInterval(1))
+
+        model.syncWithFiles()
+
+        XCTAssertEqual(model.tabs.map(\.fileURL), [stillOpen.standardizedFileURL])
+        XCTAssertEqual(model.selectedTab?.fileURL, stillOpen.standardizedFileURL)
+        XCTAssertEqual(ReplyFiles.files(.closed, for: closedOutside).count, 1, "外で閉じられたタブに、閉じた印を足さない")
+        XCTAssertEqual(AppModel(stateDirectory: stateDirectory).tabs.map(\.fileURL), [stillOpen.standardizedFileURL], "外したことを保存する")
+    }
+
+    func testCloseOfATabAlreadyClosedOutsideTheAppDoesNotAddASecondMarker() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        model.open(page)
+        try ReplyFiles.writeClosedMarker(for: page, now: clock.now.addingTimeInterval(1))
+
+        model.close(model.tabs[0].id)
+
+        XCTAssertEqual(model.tabs.count, 0)
+        XCTAssertEqual(ReplyFiles.files(.closed, for: page).count, 1)
+    }
+
+    func testSendToATabAlreadyClosedOutsideTheAppWritesNoReplyAndReportsIt() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        model.open(page)
+        model.setDraft("閉じた後の返信", for: model.tabs[0].id)
+        try ReplyFiles.writeClosedMarker(for: page, now: clock.now.addingTimeInterval(1))
+
+        XCTAssertFalse(model.send(model.tabs[0].id))
+
+        XCTAssertEqual(ReplyFiles.files(.reply, for: page).count, 0, "閉じた印より後の返信は agent が読まないため、書かない")
+        XCTAssertNotNil(model.errorMessage)
+    }
+
+    func testSyncWithdrawsTheCloseConfirmationOfATabClosedOutsideTheApp() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let closedOutside = try makePage("a")
+        model.open(closedOutside)
+        model.open(try makePage("b"))
+        model.setDraft("書きかけ", for: model.tabs[0].id)
+        model.requestClose(model.tabs[0].id)
+        XCTAssertEqual(model.closeConfirmation, model.tabs[0].id)
+        try ReplyFiles.writeClosedMarker(for: closedOutside, now: clock.now.addingTimeInterval(1))
+
+        model.syncWithFiles()
+
+        XCTAssertNil(model.closeConfirmation, "一覧に無いタブの確認を残さない")
+    }
+
+    func testSyncKeepsTheCloseConfirmationOfATabThatIsStillOpen() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let closedOutside = try makePage("a")
+        model.open(closedOutside)
+        model.open(try makePage("b"))
+        model.setDraft("書きかけ", for: model.tabs[1].id)
+        model.requestClose(model.tabs[1].id)
+        try ReplyFiles.writeClosedMarker(for: closedOutside, now: clock.now.addingTimeInterval(1))
+
+        model.syncWithFiles()
+
+        XCTAssertEqual(model.closeConfirmation, model.tabs[0].id, "ほかのタブが外で閉じられても、開いているタブの確認は残す")
+    }
+
+    func testSyncKeepsATabWhoseClosedMarkerIsFromBeforeItWasOpened() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        try ReplyFiles.writeClosedMarker(for: page, now: clock.now.addingTimeInterval(-1))
+        try ReplyFiles.writeClosedMarker(for: page, now: clock.now)
+        model.open(page)
+
+        model.syncWithFiles()
+
+        XCTAssertEqual(model.tabs.map(\.fileURL), [page.standardizedFileURL])
+    }
+
+    func testOpeningAPageClosedOutsideTheAppOpensItAsANewTab() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        model.open(page)
+        let first = try XCTUnwrap(model.tabs.first)
+        model.setDraft("前の回の書きかけ", for: first.id)
+        try ReplyFiles.writeClosedMarker(for: page, now: clock.now.addingTimeInterval(1))
+        clock.now = clock.now.addingTimeInterval(2)
+
+        model.open(page)
+        model.syncWithFiles()
+
+        let reopened = try XCTUnwrap(model.tabs.first)
+        XCTAssertEqual(model.tabs.count, 1)
+        XCTAssertNotEqual(reopened.id, first.id)
+        XCTAssertEqual(reopened.draft, "")
+        XCTAssertEqual(reopened.openedAt, ReplyFiles.timestamp(clock.now))
+    }
+
+    func testTabsSavedWithoutOpenedAtAreRestoredAsOpenedAtTheRestore() throws {
+        let clock = Clock()
+        let page = try makePage("a")
+        try ReplyFiles.writeClosedMarker(for: page, now: clock.now.addingTimeInterval(-1))
+        let id = UUID()
+        try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+        try JSONSerialization.data(withJSONObject: [
+            "tabs": [["id": id.uuidString, "fileURL": page.standardizedFileURL.absoluteString, "title": "前の版のタブ", "draft": "書きかけ", "copiedText": ""]],
+            "selection": id.uuidString,
+        ] as [String: Any]).write(to: stateDirectory.appendingPathComponent("tabs.json"))
+
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        model.syncWithFiles()
+
+        XCTAssertEqual(model.tabs.map(\.draft), ["書きかけ"], "開いた時刻の無いタブを、前の回の閉じた印で外さない")
+        XCTAssertEqual(model.tabs.first?.openedAt, ReplyFiles.timestamp(clock.now))
+    }
+
+    func testSavedStateCarriesWhatOtherScreensReadToListTheOpenPages() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        model.open(page)
+        let id = try XCTUnwrap(model.selection)
+        model.setTitle("どの案にするか", for: id)
+        model.setDraft("書きかけ", for: id)
+
+        let tab = try XCTUnwrap(
+            ((try JSONSerialization.jsonObject(with: Data(contentsOf: stateDirectory.appendingPathComponent("tabs.json"))) as? [String: Any])?["tabs"]
+                as? [[String: Any]])?.first
+        )
+
+        XCTAssertEqual(tab["id"] as? String, id.uuidString)
+        XCTAssertEqual(tab["fileURL"] as? String, page.standardizedFileURL.absoluteString)
+        XCTAssertEqual(tab["title"] as? String, "どの案にするか")
+        XCTAssertEqual(tab["draft"] as? String, "書きかけ")
+        XCTAssertEqual(tab["openedAt"] as? String, ReplyFiles.timestamp(clock.now))
+    }
+
+    func testSyncAnnouncesAChangeOnlyWhenARepliesCountChanged() throws {
+        let model = makeModel()
+        let page = try makePage("a")
+        model.open(page)
+        model.syncWithFiles()
+        var changes = 0
+        let observation = model.objectWillChange.sink { changes += 1 }
+        defer { observation.cancel() }
+
+        model.syncWithFiles()
+        XCTAssertEqual(changes, 0, "何も変わっていなければ、表示を更新させない")
+
+        try ReplyFiles.writeReply("外の画面から送った返信", for: page)
+        model.syncWithFiles()
+        XCTAssertEqual(changes, 1)
     }
 }

@@ -88,6 +88,18 @@ final class ReplyBrowserUITests: XCTestCase {
         saveScreenshot(app, name: "empty")
     }
 
+    func testATabClosedOutsideTheAppDisappearsWithoutAnyOperationInTheApp() throws {
+        let page = try makePage(title: "Closed elsewhere")
+        let app = launch(opening: page)
+        XCTAssertTrue(app.outlines.staticTexts["Closed elsewhere"].waitForExistence(timeout: 20))
+
+        // 名前の時刻は、タブを開いた時刻より後であればよい (アプリは名前の時刻だけを比べる)。
+        try Data().write(to: page.deletingLastPathComponent().appendingPathComponent("question.closed-29991231-000000-000.txt"))
+
+        XCTAssertTrue(app.staticTexts["質問はありません"].waitForExistence(timeout: 10), "ほかの画面が閉じたページのタブが、アプリを操作しなくても一覧から消える")
+        XCTAssertEqual(files(in: page.deletingLastPathComponent(), containing: ".closed-").count, 1, "アプリは閉じた印を足さない")
+    }
+
     func testSendKeepsTheTabOpenAndClosingWithoutADraftWritesOnlyAMarker() throws {
         let page = try makePage(title: "Second question")
         let app = launch(opening: page)
