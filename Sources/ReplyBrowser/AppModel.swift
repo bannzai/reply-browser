@@ -139,10 +139,15 @@ final class AppModel: ObservableObject {
     }
 
     /// 返信欄の文を返信のファイルに書き、返信欄を空にする。空の返信欄では何もしない。
+    /// ほかの画面で閉じられたページには書かず、送れなかったことを `errorMessage` に出す (閉じた印より後の返信を agent は読まないため)。
     /// - Returns: 返信欄が空か、ファイルに書けた時に true。
     @discardableResult
     func send(_ id: QuestionTab.ID) -> Bool {
-        guard let tab = tabs.first(where: { $0.id == id }) else { return false }
+        syncWithFiles()
+        guard let tab = tabs.first(where: { $0.id == id }) else {
+            errorMessage = "このページはほかの画面で閉じられたため、返信を送れませんでした"
+            return false
+        }
         guard !tab.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
         do {
             try ReplyFiles.writeReply(tab.draft, for: tab.fileURL, now: now())
@@ -174,8 +179,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// タブを閉じ、閉じた印のファイルを作る。未送信の返信は捨てる。
+    /// タブを閉じ、閉じた印のファイルを作る。未送信の返信は捨てる。ほかの画面で閉じられたページには、閉じた印を足さない。
     func close(_ id: QuestionTab.ID) {
+        syncWithFiles()
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let tab = tabs[index]
         do {

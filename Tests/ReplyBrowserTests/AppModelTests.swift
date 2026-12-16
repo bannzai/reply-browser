@@ -328,6 +328,33 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(AppModel(stateDirectory: stateDirectory).tabs.map(\.fileURL), [stillOpen.standardizedFileURL], "外したことを保存する")
     }
 
+    func testCloseOfATabAlreadyClosedOutsideTheAppDoesNotAddASecondMarker() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        model.open(page)
+        try ReplyFiles.writeClosedMarker(for: page, now: clock.now.addingTimeInterval(1))
+
+        model.close(model.tabs[0].id)
+
+        XCTAssertEqual(model.tabs.count, 0)
+        XCTAssertEqual(ReplyFiles.files(.closed, for: page).count, 1)
+    }
+
+    func testSendToATabAlreadyClosedOutsideTheAppWritesNoReplyAndReportsIt() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        model.open(page)
+        model.setDraft("閉じた後の返信", for: model.tabs[0].id)
+        try ReplyFiles.writeClosedMarker(for: page, now: clock.now.addingTimeInterval(1))
+
+        XCTAssertFalse(model.send(model.tabs[0].id))
+
+        XCTAssertEqual(ReplyFiles.files(.reply, for: page).count, 0, "閉じた印より後の返信は agent が読まないため、書かない")
+        XCTAssertNotNil(model.errorMessage)
+    }
+
     func testSyncWithdrawsTheCloseConfirmationOfATabClosedOutsideTheApp() throws {
         let clock = Clock()
         let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
