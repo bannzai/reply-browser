@@ -129,18 +129,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct ReplyBrowserApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
+    /// 質問のウインドウを 1 度でも作ったか。作った後のウインドウは、閉じても最小化しても残る。
+    @State private var pageWindowWasCreated = false
+
     var body: some Scene {
         Window("Reply Browser", id: "main") {
             ContentView()
                 .environmentObject(delegate.model)
                 .frame(minWidth: 900, minHeight: 600)
+                .onAppear { pageWindowWasCreated = true }
         }
         .defaultSize(width: 1280, height: 860)
-        // ウインドウの scene に、外から届いたファイルを受けさせない。受けさせると、SwiftUI はページが届くたびに、画面に出ているウインドウを
-        // 閉じて出し直し、ウインドウが一度消えてから現れる (GitHub Actions の macOS 26 で、ページが届くたびに NSWindowWillClose →
-        // NSWindowDidOrderOffScreen → NSWindowDidBecomeKey の通知が `application(_:open:)` より前に並ぶのを記録した。
-        // https://github.com/bannzai/reply-browser/actions/runs/49717418757 )。ウインドウを画面に出すのは `AppDelegate.application(_:open:)` が行う。
-        .handlesExternalEvents(matching: [])
+        // 質問のウインドウを作った後は、ウインドウの scene に、外から届いたファイルを受けさせない。受けさせると、SwiftUI はページが届くたびに、
+        // 画面に出ているウインドウを閉じて出し直し、ウインドウが一度消えてから現れる (GitHub Actions の macOS 26 で、ページが届くたびに
+        // NSWindowWillClose → NSWindowDidOrderOffScreen → NSWindowDidBecomeKey の通知が `application(_:open:)` より前に並ぶのを記録した。
+        // https://github.com/bannzai/reply-browser/actions/runs/49717418757 )。作った後のウインドウを画面に出すのは
+        // `AppDelegate.application(_:open:)` が行う。ウインドウを作る前 (アプリが起動していない時に `open -a` でページを渡された時) は、
+        // scene に受けさせてウインドウを作らせる (受けさせないと、起動したアプリにウインドウが出ない。
+        // https://github.com/bannzai/reply-browser/actions/runs/49724347832 の testAPageOpenedWhileTheAppIsNotRunningIsShownInAWindow の失敗)。
+        .handlesExternalEvents(matching: pageWindowWasCreated ? [] : ["*"])
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("開く…") { delegate.chooseFiles() }
