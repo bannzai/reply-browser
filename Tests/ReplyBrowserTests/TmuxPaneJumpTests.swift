@@ -141,7 +141,7 @@ final class TmuxPaneJumpTests: XCTestCase {
         XCTAssertEqual(client?.name, "/dev/ttys001")
     }
 
-    /// リンクを押した移動でなければ (ページのスクリプトが移動先を書き換えた時など)、pane へ移るリンクの URL でも扱わない。
+    /// WebKit がリンクを押した移動としなかった時は、pane へ移るリンクの URL でも扱わない。
     func testAPaneURLThatWasNotClickedIsNotAPaneLink() throws {
         for navigationType in [WKNavigationType.other, .reload, .formSubmitted, .backForward] {
             XCTAssertNil(TmuxPaneJump.paneID(navigationType: navigationType, url: try XCTUnwrap(URL(string: "reply-browser://tmux-pane?id=%2512"))))

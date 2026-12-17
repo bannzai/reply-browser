@@ -4,11 +4,11 @@ import WebKit
 
 /// 実行したコマンド 1 回の結果。
 struct CommandResult: Equatable {
-    /// 終了コード。起動できなかった時は nil。
+    /// 終了コード。起動できなかった時と、終了コードを出さずに終わった時 (時間切れで止めた時・シグナルで終わった時) は nil。
     let status: Int32?
     /// 標準出力の文。
     let output: String
-    /// 標準エラーの文 (起動できなかった時はその理由)。
+    /// 標準エラーの文。起動できなかった時はその理由、終了コードを出さずに終わった時は時間切れで止めた旨の文。
     let errorOutput: String
 }
 
@@ -38,7 +38,7 @@ struct TmuxPaneJump {
 
     /// pane へ移るリンクの URL から、pane の id (`%12` の形) を取り出す。pane へ移るリンクでない URL と、id が pane の id の形でない URL は nil を返す。
     /// - Parameters:
-    ///   - navigationType: ページの移動のきっかけ。リンクを押した移動だけを pane へ移るリンクとして扱う (ページのスクリプトが移動先を書き換えても pane へ移らない)。
+    ///   - navigationType: ページの移動のきっかけ。WebKit がリンクを押した移動 (`.linkActivated`) とした時だけ、pane へ移るリンクとして扱う。
     ///   - url: 移動先の URL。
     static func paneID(navigationType: WKNavigationType, url: URL?) -> String? {
         guard navigationType == .linkActivated,
@@ -58,6 +58,7 @@ struct TmuxPaneJump {
         }
         // Finder・`open -a` から起動したアプリには LANG が無く、tmux は UTF-8 でない端末への出力のタブを `_` に置き換える
         // (`env -i tmux list-clients -F` での実測。tmux 3.8)。`-u` で UTF-8 として扱わせると、タブがそのまま出る (同じ実測)。
+        // `client_activity` は、端末が最後に操作された時刻 (tmux のマニュアルの FORMATS「client_activity: Time client last had activity」。tmux 3.8)。
         let listed = run(tmux, ["-u", "list-clients", "-F", "#{client_activity}\t#{client_pid}\t#{client_name}"])
         guard let client = Self.lastUsedClient(listing: listed.output) else {
             return "tmux に接続している端末がありません\(Self.detail(result: listed))"
@@ -105,7 +106,8 @@ extension TmuxPaneJump {
     // tmux のサーバーが応答しない時にアプリが固まり続けないよう、owner が待てる長さで打ち切る。
     static let commandTimeout: TimeInterval = 3
 
-    /// 絶対パスの実行ファイルを引数付きで実行し、終わるまで待って結果を返す。timeout 秒たっても終わらなければ止め、標準エラーの文に止めたことを書いて返す。
+    /// 絶対パスの実行ファイルを引数付きで実行し、終わるまで待って結果を返す。timeout 秒たっても終わらなければ止める。
+    /// 止めた時と、ほかのシグナルで終わった時は、終了コードを nil にし、標準エラーの文を時間切れで止めた旨の文にして返す。
     static func runProcess(executable: String, arguments: [String], timeout: TimeInterval) -> CommandResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
