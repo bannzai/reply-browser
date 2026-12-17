@@ -108,6 +108,7 @@ extension TmuxPaneJump {
 
     /// 絶対パスの実行ファイルを引数付きで実行し、終わるまで待って結果を返す。
     /// timeout 秒たっても終わらなければ、プロセスを止め、出力を読まずに、終了コードを nil、標準エラーの文を時間切れで止めた旨の文にして返す。
+    /// 出力は終わった後に読むため、パイプの容量 (macOS では 64KB) を超える出力を出すコマンドは、書き込みで止まって時間切れになる。数行を出すコマンドに使う。
     static func runProcess(executable: String, arguments: [String], timeout: TimeInterval) -> CommandResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
