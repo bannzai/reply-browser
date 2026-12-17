@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import WebKit
 
 /// 実行したコマンド 1 回の結果。
 struct CommandResult: Equatable {
@@ -36,8 +37,13 @@ struct TmuxPaneJump {
     var activateApplication: (_ pid: pid_t) -> Bool
 
     /// pane へ移るリンクの URL から、pane の id (`%12` の形) を取り出す。pane へ移るリンクでない URL と、id が pane の id の形でない URL は nil を返す。
-    static func paneID(from url: URL) -> String? {
-        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+    /// - Parameters:
+    ///   - navigationType: ページの移動のきっかけ。リンクを押した移動だけを pane へ移るリンクとして扱う (ページのスクリプトが移動先を書き換えても pane へ移らない)。
+    ///   - url: 移動先の URL。
+    static func paneID(navigationType: WKNavigationType, url: URL?) -> String? {
+        guard navigationType == .linkActivated,
+              let url,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == scheme,
               components.host?.lowercased() == host else { return nil }
         return components.queryItems?.first { $0.name == paneQueryName }?.value.flatMap { $0.wholeMatch(of: #/%[0-9]+/#) == nil ? nil : $0 }
@@ -46,17 +52,19 @@ struct TmuxPaneJump {
     /// tmux に接続している端末のうち最後に操作したものを pane へ切り替え、その端末のアプリを前面に出す。
     /// - Parameter paneID: tmux の pane の id (`%12` の形)。
     /// - Returns: 移れた時は nil。移れなかった時と、移れたが端末のアプリを前面に出せなかった時は、画面に出す理由の文。
-    func jump(to paneID: String) -> String? {
+    func jump(paneID: String) -> String? {
         guard let tmux = Self.tmuxCandidates.first(where: isExecutable) else {
             return "tmux が見つかりません (探した場所: \(Self.tmuxCandidates.joined(separator: " ")))"
         }
-        let listed = run(tmux, ["list-clients", "-F", "#{client_activity}\t#{client_pid}\t#{client_name}"])
-        guard let client = Self.lastUsedClient(in: listed.output) else {
-            return "tmux に接続している端末がありません\(Self.detail(listed))"
+        // Finder・`open -a` から起動したアプリには LANG が無く、tmux は UTF-8 でない端末への出力のタブを `_` に置き換える
+        // (`env -i tmux list-clients -F` での実測。tmux 3.8)。`-u` で UTF-8 として扱わせると、タブがそのまま出る (同じ実測)。
+        let listed = run(tmux, ["-u", "list-clients", "-F", "#{client_activity}\t#{client_pid}\t#{client_name}"])
+        guard let client = Self.lastUsedClient(listing: listed.output) else {
+            return "tmux に接続している端末がありません\(Self.detail(result: listed))"
         }
-        let switched = run(tmux, ["switch-client", "-c", client.name, "-t", paneID])
+        let switched = run(tmux, ["-u", "switch-client", "-c", client.name, "-t", paneID])
         guard switched.status == 0 else {
-            return "tmux の pane \(paneID) へ移れませんでした\(Self.detail(switched))"
+            return "tmux の pane \(paneID) へ移れませんでした\(Self.detail(result: switched))"
         }
         var pid = client.pid
         // pid 1 (launchd) まで辿っても画面を持つアプリが無ければ、端末のアプリは見つからない。
@@ -72,7 +80,7 @@ struct TmuxPaneJump {
 
     /// `list-clients` の出力 (1 行が「最後に操作した時刻 (秒)・pid・名前」のタブ区切り) から、最後に操作した端末の pid と名前を返す。
     /// 読める行が無ければ nil を返す。同じ時刻の端末が複数あれば、先に出た方を返す。
-    static func lastUsedClient(in listing: String) -> (pid: pid_t, name: String)? {
+    static func lastUsedClient(listing: String) -> (pid: pid_t, name: String)? {
         var latest: (activity: Int, pid: pid_t, name: String)?
         for line in listing.split(separator: "\n") {
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
@@ -85,7 +93,7 @@ struct TmuxPaneJump {
     }
 
     /// 失敗したコマンドの標準エラーを、理由の文の後ろに続ける形にする。標準エラーが空なら空文字列を返す。
-    private static func detail(_ result: CommandResult) -> String {
+    private static func detail(result: CommandResult) -> String {
         let message = result.errorOutput.trimmingCharacters(in: .whitespacesAndNewlines)
         return message.isEmpty ? "" : ": \(message)"
     }

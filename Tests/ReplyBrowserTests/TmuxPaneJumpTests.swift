@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import ReplyBrowser
 
@@ -29,7 +30,7 @@ final class TmuxPaneJumpTests: XCTestCase {
         TmuxPaneJump(
             run: { executable, arguments in
                 recorder.commands.append([executable] + arguments)
-                switch arguments.first {
+                switch arguments.first(where: { $0 != "-u" }) {
                 case "list-clients":
                     return CommandResult(status: 0, output: clients, errorOutput: "")
                 case "switch-client":
@@ -49,89 +50,123 @@ final class TmuxPaneJumpTests: XCTestCase {
         )
     }
 
+    /// 押された pane へ移るリンクから、URL の形の pane の id を元の形に戻して取り出す。
     func testAPaneLinkGivesThePaneID() throws {
-        XCTAssertEqual(TmuxPaneJump.paneID(from: try XCTUnwrap(URL(string: "reply-browser://tmux-pane?id=%2512"))), "%12")
+        XCTAssertEqual(TmuxPaneJump.paneID(navigationType: .linkActivated, url: try XCTUnwrap(URL(string: "reply-browser://tmux-pane?id=%2512"))), "%12")
     }
 
+    /// scheme か host が違うリンクは、id が pane の id の形でも pane へ移るリンクとして扱わない。
     func testALinkOfAnotherSchemeOrHostIsNotAPaneLink() throws {
-        XCTAssertNil(TmuxPaneJump.paneID(from: try XCTUnwrap(URL(string: "https://tmux-pane?id=%2512"))))
-        XCTAssertNil(TmuxPaneJump.paneID(from: try XCTUnwrap(URL(string: "reply-browser://other?id=%2512"))))
-        XCTAssertNil(TmuxPaneJump.paneID(from: try XCTUnwrap(URL(string: "file:///tmp/question.html?id=%2512"))))
+        XCTAssertNil(TmuxPaneJump.paneID(navigationType: .linkActivated, url: try XCTUnwrap(URL(string: "https://tmux-pane?id=%2512"))))
+        XCTAssertNil(TmuxPaneJump.paneID(navigationType: .linkActivated, url: try XCTUnwrap(URL(string: "reply-browser://other?id=%2512"))))
+        XCTAssertNil(TmuxPaneJump.paneID(navigationType: .linkActivated, url: try XCTUnwrap(URL(string: "file:///tmp/question.html?id=%2512"))))
     }
 
     /// pane の id の形でない値は tmux の引数にしない (ページが session の名前や tmux のオプションを渡せないようにする)。
     func testAnIDThatIsNotAPaneIDIsRejected() throws {
         for id in ["12", "%25", "%2512a", "%2512%20-t%20x", "-t", "castle:1.0", "%25-1", ""] {
-            XCTAssertNil(TmuxPaneJump.paneID(from: try XCTUnwrap(URL(string: "reply-browser://tmux-pane?id=\(id)"))), id)
+            XCTAssertNil(TmuxPaneJump.paneID(navigationType: .linkActivated, url: try XCTUnwrap(URL(string: "reply-browser://tmux-pane?id=\(id)"))), id)
         }
-        XCTAssertNil(TmuxPaneJump.paneID(from: try XCTUnwrap(URL(string: "reply-browser://tmux-pane"))))
+        XCTAssertNil(TmuxPaneJump.paneID(navigationType: .linkActivated, url: try XCTUnwrap(URL(string: "reply-browser://tmux-pane"))))
     }
 
+    /// 最後に操作した端末を名指しして pane へ切り替え、その端末のプロセスの親を辿って見つけたアプリを前面に出す。
     func testJumpSwitchesTheLastUsedClientToThePaneAndActivatesTheTerminalApplication() {
         let recorder = Recorder()
         XCTAssertNil(
             makeJump(recorder: recorder, clients: "100\t500\t/dev/ttys001\n200\t600\t/dev/ttys002\n150\t700\t/dev/ttys003\n", parents: [600: 400, 400: 300, 300: 1])
-                .jump(to: "%12")
+                .jump(paneID: "%12")
         )
 
         XCTAssertEqual(recorder.commands, [
-            ["/opt/homebrew/bin/tmux", "list-clients", "-F", "#{client_activity}\t#{client_pid}\t#{client_name}"],
-            ["/opt/homebrew/bin/tmux", "switch-client", "-c", "/dev/ttys002", "-t", "%12"],
+            ["/opt/homebrew/bin/tmux", "-u", "list-clients", "-F", "#{client_activity}\t#{client_pid}\t#{client_name}"],
+            ["/opt/homebrew/bin/tmux", "-u", "switch-client", "-c", "/dev/ttys002", "-t", "%12"],
             ["/bin/ps", "-o", "ppid=", "-p", "600"],
             ["/bin/ps", "-o", "ppid=", "-p", "400"],
         ])
         XCTAssertEqual(recorder.activated, [600, 400, 300], "端末のプロセスから親へ辿り、最初に見つかった画面を持つアプリで止まる")
     }
 
+    /// 探す場所の先頭に tmux が無ければ、次にある場所の tmux を使う。
     func testJumpUsesTheFirstInstalledTmux() {
         let recorder = Recorder()
 
-        XCTAssertNil(makeJump(recorder: recorder, installed: ["/usr/local/bin/tmux", "/opt/local/bin/tmux"]).jump(to: "%1"))
+        XCTAssertNil(makeJump(recorder: recorder, installed: ["/usr/local/bin/tmux", "/opt/local/bin/tmux"]).jump(paneID: "%1"))
 
         XCTAssertEqual(recorder.commands.first?.first, "/usr/local/bin/tmux")
     }
 
+    /// tmux がどの場所にも無ければ、理由を返し、何も実行しない。
     func testJumpWithoutTmuxReportsItAndRunsNothing() {
         let recorder = Recorder()
 
-        XCTAssertEqual(makeJump(recorder: recorder, installed: []).jump(to: "%1")?.hasPrefix("tmux が見つかりません"), true)
+        XCTAssertEqual(makeJump(recorder: recorder, installed: []).jump(paneID: "%1")?.hasPrefix("tmux が見つかりません"), true)
         XCTAssertEqual(recorder.commands, [])
         XCTAssertEqual(recorder.activated, [])
     }
 
+    /// tmux に接続している端末が無ければ、理由を返し、切り替えない。
     func testJumpWithoutAnAttachedClientReportsItAndDoesNotSwitch() {
         let recorder = Recorder()
 
-        XCTAssertEqual(makeJump(recorder: recorder, clients: "").jump(to: "%1"), "tmux に接続している端末がありません")
+        XCTAssertEqual(makeJump(recorder: recorder, clients: "").jump(paneID: "%1"), "tmux に接続している端末がありません")
         XCTAssertEqual(recorder.commands.count, 1)
         XCTAssertEqual(recorder.activated, [])
     }
 
+    /// pane がもう無ければ、tmux の出した理由を返し、端末のアプリを前面に出さない。
     func testJumpToAMissingPaneReportsTheReasonAndDoesNotActivateAnyApplication() {
         let recorder = Recorder()
 
         XCTAssertEqual(
-            makeJump(recorder: recorder, switchResult: CommandResult(status: 1, output: "", errorOutput: "can't find pane: %99\n")).jump(to: "%99"),
+            makeJump(recorder: recorder, switchResult: CommandResult(status: 1, output: "", errorOutput: "can't find pane: %99\n")).jump(paneID: "%99"),
             "tmux の pane %99 へ移れませんでした: can't find pane: %99"
         )
         XCTAssertEqual(recorder.activated, [])
     }
 
+    /// 端末のプロセスの親を pid 1 の手前まで辿っても画面を持つアプリが無ければ、切り替えた後でその理由を返す。
     func testJumpThatFindsNoApplicationAmongTheAncestorsReportsIt() {
         let recorder = Recorder()
 
-        XCTAssertEqual(makeJump(recorder: recorder, applications: []).jump(to: "%12"), "tmux の pane %12 へ移りましたが 端末のアプリを前面に出せませんでした")
+        XCTAssertEqual(makeJump(recorder: recorder, applications: []).jump(paneID: "%12"), "tmux の pane %12 へ移りましたが 端末のアプリを前面に出せませんでした")
         XCTAssertEqual(recorder.activated, [500, 400, 300], "pid 1 は調べない")
     }
 
+    /// 時刻・pid が数でない行、欄の数が違う行、端末の名前が空の行は読み飛ばす。
     func testLastUsedClientSkipsLinesThatCannotBeRead() {
-        let client = TmuxPaneJump.lastUsedClient(in: "x\t1\t/dev/a\n300\t\t/dev/b\n100\t500\t/dev/ttys001\n999\t7\n")
+        let client = TmuxPaneJump.lastUsedClient(listing: "x\t1\t/dev/a\n300\t\t/dev/b\n100\t500\t/dev/ttys001\n999\t7\n998\t8\t\n")
 
         XCTAssertEqual(client?.pid, 500)
         XCTAssertEqual(client?.name, "/dev/ttys001")
     }
 
+    /// リンクを押した移動でなければ (ページのスクリプトが移動先を書き換えた時など)、pane へ移るリンクの URL でも扱わない。
+    func testAPaneURLThatWasNotClickedIsNotAPaneLink() throws {
+        for navigationType in [WKNavigationType.other, .reload, .formSubmitted, .backForward] {
+            XCTAssertNil(TmuxPaneJump.paneID(navigationType: navigationType, url: try XCTUnwrap(URL(string: "reply-browser://tmux-pane?id=%2512"))))
+        }
+        XCTAssertNil(TmuxPaneJump.paneID(navigationType: .linkActivated, url: nil))
+    }
+
+    /// 親の pid を引けなくなったら、そこで辿るのをやめ、端末のアプリを前面に出せなかった理由を返す。
+    func testJumpStopsClimbingWhenTheParentCannotBeRead() {
+        let recorder = Recorder()
+
+        XCTAssertEqual(
+            makeJump(recorder: recorder, parents: [500: 400], applications: []).jump(paneID: "%12"),
+            "tmux の pane %12 へ移りましたが 端末のアプリを前面に出せませんでした"
+        )
+        XCTAssertEqual(recorder.activated, [500, 400])
+    }
+
+    /// 最後に操作した時刻が同じ端末が複数あれば、先に出た方を返す。
+    func testLastUsedClientOfATieIsTheFirstOne() {
+        XCTAssertEqual(TmuxPaneJump.lastUsedClient(listing: "100\t500\t/dev/a\n100\t600\t/dev/b\n")?.name, "/dev/a")
+    }
+
+    /// 端末が 1 つも無い出力からは、端末を返さない。
     func testLastUsedClientOfAnEmptyListingIsNil() {
-        XCTAssertNil(TmuxPaneJump.lastUsedClient(in: ""))
+        XCTAssertNil(TmuxPaneJump.lastUsedClient(listing: ""))
     }
 }
