@@ -100,26 +100,40 @@ struct TmuxPaneJump {
 }
 
 extension TmuxPaneJump {
+    /// tmux と ps の 1 回の実行を待つ秒数。
+    // どちらも普段は 0.1 秒かからずに終わる (手元での実測)。リンクを押した時の処理はアプリの画面の処理と同じスレッドで待つため、
+    // tmux のサーバーが応答しない時にアプリが固まり続けないよう、owner が待てる長さで打ち切る。
+    static let commandTimeout: TimeInterval = 3
+
+    /// 絶対パスの実行ファイルを引数付きで実行し、終わるまで待って結果を返す。timeout 秒たっても終わらなければ止め、標準エラーの文に止めたことを書いて返す。
+    static func runProcess(executable: String, arguments: [String], timeout: TimeInterval) -> CommandResult {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        let output = Pipe()
+        let errorOutput = Pipe()
+        process.standardOutput = output
+        process.standardError = errorOutput
+        do {
+            try process.run()
+        } catch {
+            return CommandResult(status: nil, output: "", errorOutput: error.localizedDescription)
+        }
+        let deadline = DispatchWorkItem { process.terminate() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
+        // 終了コードは、出力を読み切ってプロセスが終わった後でないと読めない。
+        let texts = [output, errorOutput].map { String(decoding: $0.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) }
+        process.waitUntilExit()
+        deadline.cancel()
+        guard process.terminationReason == .exit else {
+            return CommandResult(status: nil, output: texts[0], errorOutput: "\(Int(timeout)) 秒たっても終わらなかったため止めました")
+        }
+        return CommandResult(status: process.terminationStatus, output: texts[0], errorOutput: texts[1])
+    }
+
     /// 実物のコマンドとアプリを使う、アプリが使う組み合わせ。
     @MainActor static let live = TmuxPaneJump(
-        run: { executable, arguments in
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: executable)
-            process.arguments = arguments
-            let output = Pipe()
-            let errorOutput = Pipe()
-            process.standardOutput = output
-            process.standardError = errorOutput
-            do {
-                try process.run()
-            } catch {
-                return CommandResult(status: nil, output: "", errorOutput: error.localizedDescription)
-            }
-            // 終了コードは、出力を読み切ってプロセスが終わった後でないと読めない。
-            let texts = [output, errorOutput].map { String(decoding: $0.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) }
-            process.waitUntilExit()
-            return CommandResult(status: process.terminationStatus, output: texts[0], errorOutput: texts[1])
-        },
+        run: { runProcess(executable: $0, arguments: $1, timeout: commandTimeout) },
         isExecutable: { FileManager.default.isExecutableFile(atPath: $0) },
         activateApplication: { pid in
             guard let application = NSRunningApplication(processIdentifier: pid), application.activationPolicy == .regular else { return false }

@@ -165,6 +165,33 @@ final class TmuxPaneJumpTests: XCTestCase {
         XCTAssertEqual(TmuxPaneJump.lastUsedClient(listing: "100\t500\t/dev/a\n100\t600\t/dev/b\n")?.name, "/dev/a")
     }
 
+    /// 終わったコマンドは、終了コードと、標準出力・標準エラーの文を返す。
+    func testRunProcessReturnsTheStatusAndTheOutputs() {
+        XCTAssertEqual(
+            TmuxPaneJump.runProcess(executable: "/bin/sh", arguments: ["-c", "echo out; echo err >&2; exit 3"], timeout: 10),
+            CommandResult(status: 3, output: "out\n", errorOutput: "err\n")
+        )
+    }
+
+    /// 待つ秒数を過ぎても終わらないコマンドは止め、終了コードを返さず、止めたことを標準エラーの文に書く (tmux が応答しない時にアプリが固まり続けない)。
+    func testRunProcessStopsACommandThatDoesNotFinishInTime() {
+        let started = Date()
+
+        let result = TmuxPaneJump.runProcess(executable: "/bin/sleep", arguments: ["30"], timeout: 1)
+
+        XCTAssertNil(result.status)
+        XCTAssertEqual(result.errorOutput, "1 秒たっても終わらなかったため止めました")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+    }
+
+    /// 起動できないコマンドは、終了コードを返さず、理由を標準エラーの文に書く。
+    func testRunProcessOfAMissingExecutableReportsIt() {
+        let result = TmuxPaneJump.runProcess(executable: "/nonexistent/tmux", arguments: [], timeout: 1)
+
+        XCTAssertNil(result.status)
+        XCTAssertFalse(result.errorOutput.isEmpty)
+    }
+
     /// 端末が 1 つも無い出力からは、端末を返さない。
     func testLastUsedClientOfAnEmptyListingIsNil() {
         XCTAssertNil(TmuxPaneJump.lastUsedClient(listing: ""))
