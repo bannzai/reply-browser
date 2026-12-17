@@ -43,7 +43,7 @@ enum ReplyFiles {
     ///
     /// 冪等にしない: 貼るたびに別のファイルを作る (同じ画像を 2 回貼った時も、返信の文に入れた 2 つのパスがそれぞれ開けるようにするため)。
     @discardableResult
-    static func writeImage(_ png: Data, for html: URL, now: Date = Date()) throws -> URL {
+    static func writeImage(png: Data, html: URL, now: Date = Date()) throws -> URL {
         try write(png, kind: "image", fileExtension: "png", for: html, now: now)
     }
 

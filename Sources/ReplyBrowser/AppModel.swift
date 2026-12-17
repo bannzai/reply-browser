@@ -136,14 +136,14 @@ final class AppModel: ObservableObject {
 
     /// 返信欄に貼られた画像 (PNG) を、ページと同じ場所のファイルに書き、書いたファイルを返す。agent は、返信の文に入ったパスからこの画像を読む。
     /// ほかの画面で閉じられたページと、書けなかった時は nil を返し、付けられなかったことを `errorMessage` に出す。
-    func attachImage(_ png: Data, for id: QuestionTab.ID) -> URL? {
+    func attachImage(png: Data, tabID: QuestionTab.ID) -> URL? {
         syncWithFiles()
-        guard let tab = tabs.first(where: { $0.id == id }) else {
+        guard let tab = tabs.first(where: { $0.id == tabID }) else {
             errorMessage = "このページはほかの画面で閉じられたため、画像を付けられませんでした"
             return nil
         }
         do {
-            return try ReplyFiles.writeImage(png, for: tab.fileURL, now: now())
+            return try ReplyFiles.writeImage(png: png, html: tab.fileURL, now: now())
         } catch {
             errorMessage = "画像を書けませんでした: \(error.localizedDescription)"
             return nil

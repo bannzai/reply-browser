@@ -89,8 +89,8 @@ final class ReplyBrowserUITests: XCTestCase {
         saveScreenshot(app, name: "empty")
     }
 
-    /// 返信欄で ⌘V を押すと、文のクリップボードは今までどおり文が入り、画像だけのクリップボード (スクリーンショットをコピーした時と同じ) は、
-    /// 画像がページと同じ場所のファイルになって、そのパスが返信の文に入る。
+    /// 返信欄で ⌘V を押すと、文のクリップボードは今までどおり文が入り、画像だけのクリップボードは、
+    /// 画像がページと同じ場所のファイルになって、そのパスが、選んでいた範囲と入れ替わって返信の文に入る。
     func testAnImagePastedIntoTheReplyIsSavedNextToThePageAndItsPathIsSentInTheReply() throws {
         let page = try makePage(title: "With image")
         let directory = page.deletingLastPathComponent()
@@ -101,9 +101,11 @@ final class ReplyBrowserUITests: XCTestCase {
 
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString("see this", forType: .string)
+        pasteboard.setString("see thisX", forType: .string)
         editor.typeKey("v", modifierFlags: .command)
-        wait(for: [expectation(for: NSPredicate(format: "value == %@", "see this"), evaluatedWith: editor)], timeout: 10)
+        wait(for: [expectation(for: NSPredicate(format: "value == %@", "see thisX"), evaluatedWith: editor)], timeout: 10)
+        // 末尾の「X」を選ぶ。画像のパスはこの選択範囲と入れ替わり、行の途中なので改行してから入る。
+        editor.typeKey(.leftArrow, modifierFlags: .shift)
 
         let png = try XCTUnwrap(try XCTUnwrap(NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -111,6 +113,8 @@ final class ReplyBrowserUITests: XCTestCase {
         )).representation(using: .png, properties: [:]))
         pasteboard.clearContents()
         pasteboard.setData(png, forType: .png)
+        // ⇧⌘V は貼り付けのショートカットではないので、画像を付けない。
+        editor.typeKey("v", modifierFlags: [.command, .shift])
         editor.typeKey("v", modifierFlags: .command)
 
         wait(for: [expectation(for: NSPredicate(format: "value CONTAINS %@", "question.image-"), evaluatedWith: editor)], timeout: 10)

@@ -363,7 +363,7 @@ final class AppModelTests: XCTestCase {
         model.setDraft("書きかけ", for: id)
         let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01])
 
-        let file = try XCTUnwrap(model.attachImage(png, for: id))
+        let file = try XCTUnwrap(model.attachImage(png: png, tabID: id))
 
         XCTAssertEqual(file.deletingLastPathComponent().standardizedFileURL.path, page.deletingLastPathComponent().standardizedFileURL.path)
         XCTAssertTrue(file.lastPathComponent.hasPrefix("question.image-"))
@@ -381,7 +381,7 @@ final class AppModelTests: XCTestCase {
         model.open(page)
         try ReplyFiles.writeClosedMarker(for: page, now: clock.now.addingTimeInterval(1))
 
-        XCTAssertNil(model.attachImage(Data([0x89, 0x50, 0x4E, 0x47]), for: model.tabs[0].id))
+        XCTAssertNil(model.attachImage(png: Data([0x89, 0x50, 0x4E, 0x47]), tabID: model.tabs[0].id))
 
         XCTAssertEqual(
             try FileManager.default.contentsOfDirectory(atPath: page.deletingLastPathComponent().path).filter { $0.contains(".image-") },
@@ -396,7 +396,7 @@ final class AppModelTests: XCTestCase {
         model.open(page)
         try FileManager.default.removeItem(at: page.deletingLastPathComponent())
 
-        XCTAssertNil(model.attachImage(Data([0x89, 0x50, 0x4E, 0x47]), for: model.tabs[0].id))
+        XCTAssertNil(model.attachImage(png: Data([0x89, 0x50, 0x4E, 0x47]), tabID: model.tabs[0].id))
 
         XCTAssertNotNil(model.errorMessage)
     }

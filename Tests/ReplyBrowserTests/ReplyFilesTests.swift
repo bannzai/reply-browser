@@ -58,8 +58,8 @@ final class ReplyFilesTests: XCTestCase {
     func testWriteImageCreatesAPNGFileNextToHTMLAndKeepsImagesAtTheSameInstant() throws {
         let now = Date(timeIntervalSince1970: 1_796_778_123.5)
         let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01])
-        let first = try ReplyFiles.writeImage(png, for: html, now: now)
-        let second = try ReplyFiles.writeImage(png, for: html, now: now)
+        let first = try ReplyFiles.writeImage(png: png, html: html, now: now)
+        let second = try ReplyFiles.writeImage(png: png, html: html, now: now)
 
         XCTAssertEqual(first.deletingLastPathComponent().standardizedFileURL.path, directory.standardizedFileURL.path)
         XCTAssertEqual(first.lastPathComponent, "question.image-\(ReplyFiles.timestamp(now)).png")

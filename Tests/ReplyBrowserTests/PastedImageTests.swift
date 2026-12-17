@@ -49,6 +49,17 @@ final class PastedImageTests: XCTestCase {
         XCTAssertNil(PastedImage.pngData(from: pasteboard))
     }
 
+    func testOnlyCommandVIsThePasteShortcut() {
+        XCTAssertTrue(PastedImage.isPasteShortcut(modifiers: .command, key: "v"))
+        XCTAssertTrue(PastedImage.isPasteShortcut(modifiers: [.command, .numericPad], key: "v"), "判定に使わない修飾キーは無視する")
+        XCTAssertFalse(PastedImage.isPasteShortcut(modifiers: [.command, .shift], key: "v"), "⇧⌘V")
+        XCTAssertFalse(PastedImage.isPasteShortcut(modifiers: [.command, .option], key: "v"), "⌥⌘V")
+        XCTAssertFalse(PastedImage.isPasteShortcut(modifiers: [.command, .control], key: "v"), "⌃⌘V")
+        XCTAssertFalse(PastedImage.isPasteShortcut(modifiers: [], key: "v"), "修飾キーなしの v")
+        XCTAssertFalse(PastedImage.isPasteShortcut(modifiers: .command, key: "c"), "⌘C")
+        XCTAssertFalse(PastedImage.isPasteShortcut(modifiers: .command, key: nil))
+    }
+
     func testAPasteboardWithoutAnImageReturnsNil() {
         XCTAssertNil(PastedImage.pngData(from: pasteboard), "空のクリップボード")
         pasteboard.setString("文だけ", forType: .string)
