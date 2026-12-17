@@ -31,6 +31,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(windowDidMiniaturize), name: NSWindow.didMiniaturizeNotification, object: nil)
         center.addObserver(self, selector: #selector(windowDidDeminiaturize), name: NSWindow.didDeminiaturizeNotification, object: nil)
+        // 画像だけのクリップボードでは、文だけを扱う返信欄 (NSTextView) は貼り付けを受け付けない (読める種類が無く、何も入らない) ため、
+        // 返信欄へ届く前の ⌘V を見て画像を付ける。
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            // self が無い (アプリの終了中) 時は、画像の貼り付けとして扱わず、キーの入力をそのまま渡す。
+            MainActor.assumeIsolated { self?.attachPastedImage(for: event) == true } ? nil : event
+        }
+    }
+
+    /// キーの入力 `event` が、返信欄での ⌘V で、クリップボードに画像だけがある時に、その画像をページと同じ場所のファイルにして、
+    /// パスを返信欄のカーソルの位置 (選択範囲があれば入れ替えて) に入れる。
+    /// - Returns: 画像の貼り付けとして扱った時に true (書けずに失敗の文を出した時を含む)。false の時は、キーの入力を今までどおり返信欄へ渡す。
+    private func attachPastedImage(for event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+              event.charactersIgnoringModifiers == "v",
+              let window = event.window, Self.isPageWindow(window),
+              let editor = window.firstResponder as? NSTextView, editor.isEditable,
+              let id = model.selection,
+              let png = PastedImage.pngData(from: .general) else { return false }
+        guard let file = model.attachImage(png, for: id) else { return true }
+        let range = editor.selectedRange()
+        editor.insertText(
+            AppModel.attachmentText(path: file.path, after: (editor.string as NSString).substring(to: range.location)),
+            replacementRange: range
+        )
+        return true
     }
 
     /// アプリが前面になった時刻。前面でない間は nil。

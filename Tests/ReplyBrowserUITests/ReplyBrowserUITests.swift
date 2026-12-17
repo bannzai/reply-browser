@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// アプリを起動して、質問ページを開く → 答えが返信欄に入る → 送信して閉じる、を画面の操作で確かめる。
@@ -86,6 +87,50 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: try XCTUnwrap(replies.first), encoding: .utf8), "answer from page plus note")
         XCTAssertEqual(files(in: directory, containing: ".closed-").count, 1)
         saveScreenshot(app, name: "empty")
+    }
+
+    /// 返信欄で ⌘V を押すと、文のクリップボードは今までどおり文が入り、画像だけのクリップボード (スクリーンショットをコピーした時と同じ) は、
+    /// 画像がページと同じ場所のファイルになって、そのパスが返信の文に入る。
+    func testAnImagePastedIntoTheReplyIsSavedNextToThePageAndItsPathIsSentInTheReply() throws {
+        let page = try makePage(title: "With image")
+        let directory = page.deletingLastPathComponent()
+        let app = launch(opening: page)
+        let editor = app.textViews[AccessibilityID.replyEditor]
+        XCTAssertTrue(editor.waitForExistence(timeout: 20))
+        editor.click()
+
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString("see this", forType: .string)
+        editor.typeKey("v", modifierFlags: .command)
+        wait(for: [expectation(for: NSPredicate(format: "value == %@", "see this"), evaluatedWith: editor)], timeout: 10)
+
+        let png = try XCTUnwrap(try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        )).representation(using: .png, properties: [:]))
+        pasteboard.clearContents()
+        pasteboard.setData(png, forType: .png)
+        editor.typeKey("v", modifierFlags: .command)
+
+        wait(for: [expectation(for: NSPredicate(format: "value CONTAINS %@", "question.image-"), evaluatedWith: editor)], timeout: 10)
+        let images = files(in: directory, containing: ".image-")
+        XCTAssertEqual(images.count, 1)
+        let image = try XCTUnwrap(images.first)
+        XCTAssertEqual(image.pathExtension, "png")
+        XCTAssertEqual(try Data(contentsOf: image), png)
+        saveScreenshot(app, name: "image-pasted")
+
+        app.buttons[AccessibilityID.sendButton].click()
+
+        waitForReplies(count: 1, directory: directory)
+        let reply = try String(contentsOf: try XCTUnwrap(files(in: directory, containing: ".reply-").first), encoding: .utf8)
+        let lines = reply.components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 3, "文の行・画像のパスの行・末尾の改行: \(reply)")
+        XCTAssertEqual(lines[0], "see this")
+        XCTAssertEqual(URL(fileURLWithPath: lines[1]).lastPathComponent, image.lastPathComponent)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: lines[1])), png, "返信の文のパスから、貼った画像を読める")
+        XCTAssertEqual(lines[2], "")
     }
 
     func testATabClosedOutsideTheAppDisappearsWithoutAnyOperationInTheApp() throws {
