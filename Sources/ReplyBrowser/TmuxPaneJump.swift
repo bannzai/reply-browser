@@ -4,11 +4,11 @@ import WebKit
 
 /// 実行したコマンド 1 回の結果。
 struct CommandResult: Equatable {
-    /// 終了コード。起動できなかった時と、終了コードを出さずに終わった時 (時間切れで止めた時・シグナルで終わった時) は nil。
+    /// 終了コード。起動できなかった時・時間切れで止めた時・シグナルで終わった時は nil。
     let status: Int32?
     /// 標準出力の文。
     let output: String
-    /// 標準エラーの文。起動できなかった時はその理由、終了コードを出さずに終わった時は時間切れで止めた旨の文。
+    /// 標準エラーの文。起動できなかった時はその理由、時間切れで止めた時は止めた旨の文。
     let errorOutput: String
 }
 
@@ -106,8 +106,8 @@ extension TmuxPaneJump {
     // tmux のサーバーが応答しない時にアプリが固まり続けないよう、owner が待てる長さで打ち切る。
     static let commandTimeout: TimeInterval = 3
 
-    /// 絶対パスの実行ファイルを引数付きで実行し、終わるまで待って結果を返す。timeout 秒たっても終わらなければ止める。
-    /// 止めた時と、ほかのシグナルで終わった時は、終了コードを nil にし、標準エラーの文を時間切れで止めた旨の文にして返す。
+    /// 絶対パスの実行ファイルを引数付きで実行し、終わるまで待って結果を返す。
+    /// timeout 秒たっても終わらなければ、プロセスを止め、出力を読まずに、終了コードを nil、標準エラーの文を時間切れで止めた旨の文にして返す。
     static func runProcess(executable: String, arguments: [String], timeout: TimeInterval) -> CommandResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
@@ -116,23 +116,29 @@ extension TmuxPaneJump {
         let errorOutput = Pipe()
         process.standardOutput = output
         process.standardError = errorOutput
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
         do {
             try process.run()
         } catch {
             return CommandResult(status: nil, output: "", errorOutput: error.localizedDescription)
         }
-        let deadline = DispatchWorkItem { process.terminate() }
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
-        // 終了コードは、出力を読み切ってプロセスが終わった後でないと読めない。
-        let texts = [output, errorOutput].map { String(decoding: $0.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) }
-        process.waitUntilExit()
-        deadline.cancel()
-        guard process.terminationReason == .exit else {
-            return CommandResult(status: nil, output: texts[0], errorOutput: "\(Int(timeout)) 秒たっても終わらなかったため止めました")
+        // 出力を読み切るのを待つと、応答しない tmux のサーバーに対しては、上限を過ぎても戻らない。tmux のクライアントは SIGTERM を受けても
+        // サーバーの応答を待ち続け、サーバーが動き出すと終了コード 0 で終わる (SIGSTOP で止めたサーバーでの実測。tmux 3.8)。
+        // そのため、終わるのを上限まで待ち、過ぎたら出力を読まずに SIGKILL で止めて戻る。
+        guard finished.wait(timeout: .now() + timeout) == .success else {
+            kill(process.processIdentifier, SIGKILL)
+            return CommandResult(status: nil, output: "", errorOutput: "\(Int(timeout)) 秒たっても終わらなかったため止めました")
         }
-        return CommandResult(status: process.terminationStatus, output: texts[0], errorOutput: texts[1])
+        return CommandResult(
+            status: process.terminationReason == .exit ? process.terminationStatus : nil,
+            output: String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self),
+            errorOutput: String(decoding: errorOutput.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        )
     }
+}
 
+extension TmuxPaneJump {
     /// 実物のコマンドとアプリを使う、アプリが使う組み合わせ。
     @MainActor static let live = TmuxPaneJump(
         run: { runProcess(executable: $0, arguments: $1, timeout: commandTimeout) },

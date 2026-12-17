@@ -184,6 +184,22 @@ final class TmuxPaneJumpTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), 10)
     }
 
+    /// SIGTERM を受けても終わらないコマンド (応答しないサーバーを待つ tmux のクライアントと同じ) も、待つ秒数を過ぎたら止めて戻る。
+    func testRunProcessStopsACommandThatIgnoresSIGTERM() {
+        let started = Date()
+
+        XCTAssertEqual(
+            TmuxPaneJump.runProcess(executable: "/bin/sh", arguments: ["-c", "trap '' TERM; echo out; sleep 30"], timeout: 1),
+            CommandResult(status: nil, output: "", errorOutput: "1 秒たっても終わらなかったため止めました")
+        )
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+    }
+
+    /// シグナルで終わったコマンドは、終了コードを返さない。
+    func testRunProcessOfACommandKilledByASignalHasNoStatus() {
+        XCTAssertNil(TmuxPaneJump.runProcess(executable: "/bin/sh", arguments: ["-c", "kill -KILL $$"], timeout: 10).status)
+    }
+
     /// 起動できないコマンドは、終了コードを返さず、理由を標準エラーの文に書く。
     func testRunProcessOfAMissingExecutableReportsIt() {
         let result = TmuxPaneJump.runProcess(executable: "/nonexistent/tmux", arguments: [], timeout: 1)
