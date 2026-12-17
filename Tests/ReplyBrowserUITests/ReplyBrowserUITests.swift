@@ -101,7 +101,8 @@ final class ReplyBrowserUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["操作に失敗しました"].waitForExistence(timeout: 10), "pane へ移れなかったことが画面に出る")
         saveScreenshot(app, name: "pane-link-failure")
-        app.buttons["OK"].firstMatch.click()
+        // アプリの全体から探すと、Touch Bar の中の同じ名前のボタンが先に当たり、押せない (macOS 15 と 26 の runner での実測)。
+        app.windows.buttons["OK"].firstMatch.click()
         XCTAssertTrue(app.webViews.buttons["Copy response"].waitForExistence(timeout: 10), "リンクを押してもページは置き換わらない")
     }
 
