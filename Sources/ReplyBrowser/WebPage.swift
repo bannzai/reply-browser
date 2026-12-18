@@ -89,8 +89,15 @@ struct WebPage: NSViewRepresentable {
             }
         }
 
-        /// ページの中のリンクのうち、Web のページへのリンクは既定のブラウザで開く (質問ページを別のページで置き換えないため)。
+        /// ページの中のリンクのうち、Web のページへのリンクは既定のブラウザで開き、tmux の pane へ移るリンクは pane へ移る
+        /// (どちらも質問ページを別のページで置き換えないため)。pane へ移れなかった時は、理由を画面のエラーの表示に出す。
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
+            if let paneID = TmuxPaneJump.paneID(navigationType: navigationAction.navigationType, url: navigationAction.request.url) {
+                if let failure = TmuxPaneJump.live.jump(paneID: paneID) {
+                    model.errorMessage = failure
+                }
+                return .cancel
+            }
             if navigationAction.navigationType == .linkActivated,
                let url = navigationAction.request.url,
                let scheme = url.scheme?.lowercased(),

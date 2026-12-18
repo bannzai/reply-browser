@@ -18,7 +18,8 @@ final class ReplyBrowserUITests: XCTestCase {
     }
 
     /// 答えをクリップボードへ書くボタンを持つページ。html-plan の Copy response と同じ呼び出し方をする。
-    private func makePage(title: String) throws -> URL {
+    /// - Parameter extra: body の終わりに足す HTML。
+    private func makePage(title: String, extra: String = "") throws -> URL {
         let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let html = directory.appendingPathComponent("question.html")
@@ -29,6 +30,7 @@ final class ReplyBrowserUITests: XCTestCase {
           <h1>\(title)</h1>
           <button onclick="navigator.clipboard.writeText('answer from page').then(() => { document.getElementById('state').textContent = 'copied'; })">Copy response</button>
           <p id="state">not copied</p>
+          \(extra)
         </body></html>
         """
         try Data(source.utf8).write(to: html)
@@ -135,6 +137,22 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertEqual(URL(fileURLWithPath: lines[1]).lastPathComponent, image.lastPathComponent)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: lines[1])), png, "返信の文のパスから、貼った画像を読める")
         XCTAssertEqual(lines[2], "")
+    }
+
+    /// 質問した tmux の pane へ移るリンクを押すと、アプリが pane へ移ろうとし、ページは置き換わらない。
+    /// 無い pane を指すリンクで確かめる (tmux が無い・動いていない・pane が無いのどれでも、移れなかった理由が画面に出る)。
+    func testAPaneLinkIsHandledByTheAppWithoutReplacingThePage() throws {
+        let app = launch(opening: try makePage(title: "Asked from a pane", extra: #"<a href="reply-browser://tmux-pane?id=%25999999999">tmux pane link</a>"#))
+        let link = app.webViews.links["tmux pane link"]
+        XCTAssertTrue(link.waitForExistence(timeout: 20))
+
+        link.click()
+
+        XCTAssertTrue(app.staticTexts["操作に失敗しました"].waitForExistence(timeout: 10), "pane へ移れなかったことが画面に出る")
+        saveScreenshot(app, name: "pane-link-failure")
+        // アプリの全体から探すと、Touch Bar の中の同じ名前のボタンが先に当たり、押せない (macOS 15 と 26 の runner での実測)。
+        app.windows.buttons["OK"].firstMatch.click()
+        XCTAssertTrue(app.webViews.buttons["Copy response"].waitForExistence(timeout: 10), "リンクを押してもページは置き換わらない")
     }
 
     func testATabClosedOutsideTheAppDisappearsWithoutAnyOperationInTheApp() throws {
