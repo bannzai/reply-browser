@@ -355,6 +355,58 @@ final class AppModelTests: XCTestCase {
         XCTAssertNotNil(model.errorMessage)
     }
 
+    func testAttachImageWritesTheImageNextToThePageAndLeavesTheDraftAndTheTab() throws {
+        let model = makeModel()
+        let page = try makePage("a")
+        model.open(page)
+        let id = model.tabs[0].id
+        model.setDraft("書きかけ", for: id)
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01])
+
+        let file = try XCTUnwrap(model.attachImage(png: png, tabID: id))
+
+        XCTAssertEqual(file.deletingLastPathComponent().standardizedFileURL.path, page.deletingLastPathComponent().standardizedFileURL.path)
+        XCTAssertTrue(file.lastPathComponent.hasPrefix("question.image-"))
+        XCTAssertEqual(file.pathExtension, "png")
+        XCTAssertEqual(try Data(contentsOf: file), png)
+        XCTAssertEqual(model.tabs.map(\.draft), ["書きかけ"], "返信欄の文へ入れるのは画面の側で、ここでは変えない")
+        XCTAssertEqual(model.replyCount(for: model.tabs[0]), 0)
+        XCTAssertNil(model.errorMessage)
+    }
+
+    func testAttachImageToATabAlreadyClosedOutsideTheAppWritesNoImageAndReportsIt() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        model.open(page)
+        try ReplyFiles.writeClosedMarker(for: page, now: clock.now.addingTimeInterval(1))
+
+        XCTAssertNil(model.attachImage(png: Data([0x89, 0x50, 0x4E, 0x47]), tabID: model.tabs[0].id))
+
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: page.deletingLastPathComponent().path).filter { $0.contains(".image-") },
+            []
+        )
+        XCTAssertNotNil(model.errorMessage)
+    }
+
+    func testAttachImageReportsWhenTheDirectoryOfThePageIsGone() throws {
+        let model = makeModel()
+        let page = try makePage("a")
+        model.open(page)
+        try FileManager.default.removeItem(at: page.deletingLastPathComponent())
+
+        XCTAssertNil(model.attachImage(png: Data([0x89, 0x50, 0x4E, 0x47]), tabID: model.tabs[0].id))
+
+        XCTAssertNotNil(model.errorMessage)
+    }
+
+    func testAttachmentTextPutsThePathOnItsOwnLine() {
+        XCTAssertEqual(AppModel.attachmentText(path: "/q/a.png", after: ""), "/q/a.png\n", "空の返信欄では、前に改行を足さない")
+        XCTAssertEqual(AppModel.attachmentText(path: "/q/a.png", after: "1 行目\n"), "/q/a.png\n", "行の先頭では、前に改行を足さない")
+        XCTAssertEqual(AppModel.attachmentText(path: "/q/a.png", after: "これです"), "\n/q/a.png\n", "行の途中では、改行してから入れる")
+    }
+
     func testSyncWithdrawsTheCloseConfirmationOfATabClosedOutsideTheApp() throws {
         let clock = Clock()
         let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
