@@ -35,10 +35,12 @@ final class ReplyEditorTests: XCTestCase {
         textView.setMarkedText("みかくてい", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
     }
 
+    /// 欄に書いた文字は、返信の文になる。
     func testTypedTextIsWrittenToTheDraft() {
         XCTAssertEqual(draft.text, "確定")
     }
 
+    /// 変換している最中の文字は返信の文に入らず、確定した時に入る。
     func testTextBeingComposedIsNotWrittenToTheDraftUntilItIsCommitted() {
         startComposing()
         XCTAssertTrue(textView.hasMarkedText())
@@ -49,6 +51,7 @@ final class ReplyEditorTests: XCTestCase {
         XCTAssertEqual(draft.text, "確定未確定", "確定した後")
     }
 
+    /// 変換している最中に、変わっていない返信の文を出し直しても (関係のない画面の更新)、確定していない文字が残る。
     func testShowingTheSameDraftWhileComposingKeepsTheTextBeingComposed() {
         startComposing()
 
@@ -59,6 +62,7 @@ final class ReplyEditorTests: XCTestCase {
         XCTAssertEqual(draft.text, "確定")
     }
 
+    /// 変換している最中に返信の文が欄の外で変わると、変換をやめて変わった文が欄に出る。
     func testADraftChangedOutsideTheFieldWhileComposingReplacesTheField() {
         startComposing()
         draft.text = "ページの答え"
@@ -70,6 +74,7 @@ final class ReplyEditorTests: XCTestCase {
         XCTAssertEqual(draft.text, "ページの答え")
     }
 
+    /// 変換している最中の欄の文字と同じ文に返信の文が変わった時も変換をやめ、続けて書いても変わった文が残る。
     func testADraftChangedOutsideTheFieldToTheSameTextAsTheFieldWhileComposingEndsComposing() {
         startComposing()
         draft.text = "確定みかくてい"
@@ -82,6 +87,7 @@ final class ReplyEditorTests: XCTestCase {
         XCTAssertTrue(draft.text.contains("確定みかくてい"), "欄の外で変わった文が、続けて書いた後も残る。返信の文=\(draft.text)")
     }
 
+    /// 変換している最中に返信の文が空になると (送信)、欄も空になる。
     func testADraftClearedBySendingWhileComposingClearsTheField() {
         startComposing()
         draft.text = ""
@@ -93,6 +99,7 @@ final class ReplyEditorTests: XCTestCase {
         XCTAssertEqual(draft.text, "")
     }
 
+    /// 変換していない時に返信の文が欄の外で変わると、変わった文が欄に出る。
     func testADraftChangedOutsideTheFieldReplacesTheFieldWhenNotComposing() {
         draft.text = "ページの答え"
 
@@ -101,6 +108,7 @@ final class ReplyEditorTests: XCTestCase {
         XCTAssertEqual(textView.string, "ページの答え")
     }
 
+    /// 欄の外で変わった文を出した後に始めた変換も、同じ文の出し直しでは消えない。
     func testAfterADraftChangedOutsideTheFieldIsShownComposingIsProtectedAgain() {
         draft.text = "ページの答え"
         coordinator.show(text: draft.text, textView: textView)
@@ -111,5 +119,15 @@ final class ReplyEditorTests: XCTestCase {
 
         XCTAssertTrue(textView.hasMarkedText())
         XCTAssertEqual(textView.string, "ページの答えみかくてい")
+    }
+
+    /// 変換していない時に、変わっていない返信の文を出し直しても (関係のない画面の更新)、欄を置き換えず、選んでいる範囲が残る。
+    func testShowingTheSameDraftWhenNotComposingKeepsTheSelection() {
+        textView.setSelectedRange(NSRange(location: 1, length: 0))
+
+        coordinator.show(text: draft.text, textView: textView)
+
+        XCTAssertEqual(textView.selectedRange(), NSRange(location: 1, length: 0))
+        XCTAssertEqual(textView.string, "確定")
     }
 }
