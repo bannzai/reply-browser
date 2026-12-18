@@ -70,6 +70,18 @@ final class ReplyEditorTests: XCTestCase {
         XCTAssertEqual(draft.text, "ページの答え")
     }
 
+    func testADraftChangedOutsideTheFieldToTheSameTextAsTheFieldWhileComposingEndsComposing() {
+        startComposing()
+        draft.text = "確定みかくてい"
+
+        coordinator.show(text: draft.text, textView: textView)
+
+        XCTAssertFalse(textView.hasMarkedText())
+        XCTAssertEqual(textView.string, "確定みかくてい")
+        textView.insertText("追記", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(draft.text.contains("確定みかくてい"), "欄の外で変わった文が、続けて書いた後も残る。返信の文=\(draft.text)")
+    }
+
     func testADraftClearedBySendingWhileComposingClearsTheField() {
         startComposing()
         draft.text = ""

@@ -56,7 +56,7 @@ struct ReplyEditor: NSViewRepresentable {
         /// text を textView に出す。変換している最中で、text が欄の外で変わっていない時は、確定していない文字を残すため何もしない。
         /// 変換している最中に text が欄の外で変わっていた時は、変換をやめて text を出す (確定していない文字は消える)。
         func show(text: String, textView: NSTextView) {
-            guard textView.string != text, !(textView.hasMarkedText() && text == synced) else { return }
+            guard textView.hasMarkedText() ? text != synced : textView.string != text else { return }
             synced = text
             isShowing = true
             textView.inputContext?.discardMarkedText()
