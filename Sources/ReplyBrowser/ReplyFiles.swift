@@ -1,8 +1,8 @@
 import Foundation
 
-/// 質問ページ (HTML) と同じディレクトリに置く、返信のファイルと「タブを閉じた」印のファイルの読み書き。
+/// 質問ページ (HTML) と同じディレクトリに置く、返信のファイル・「タブを閉じた」印のファイル・返信欄に貼った画像のファイルの読み書き。
 ///
-/// ファイル名は `<HTML の拡張子を除いた名前>.<種類>-<時刻>.txt` で、質問した側 (agent) はこの名前を見て
+/// ファイル名は `<HTML の拡張子を除いた名前>.<種類>-<時刻>.<拡張子>` で、質問した側 (agent) はこの名前を見て
 /// 返信の有無とタブが閉じられたことを知る。名前の形は README の「ファイルの決まり」と同じ。
 enum ReplyFiles {
     /// ファイルの種類。rawValue がファイル名の中の語になる。
@@ -28,7 +28,7 @@ enum ReplyFiles {
     /// 冪等にしない: 送信のたびに別のファイルを作る (同じ文を 2 回送った時も 2 件の返信として残すため)。
     @discardableResult
     static func writeReply(_ text: String, for html: URL, now: Date = Date()) throws -> URL {
-        try write(Data(text.utf8), kind: .reply, for: html, now: now)
+        try write(Data(text.utf8), kind: Kind.reply.rawValue, fileExtension: "txt", for: html, now: now)
     }
 
     /// タブを閉じた印のファイルを作り、作ったファイルを返す。
@@ -36,7 +36,15 @@ enum ReplyFiles {
     /// 冪等にしない: 同じページを開き直して閉じた時に、閉じた回ごとの印を残すため。
     @discardableResult
     static func writeClosedMarker(for html: URL, now: Date = Date()) throws -> URL {
-        try write(Data(), kind: .closed, for: html, now: now)
+        try write(Data(), kind: Kind.closed.rawValue, fileExtension: "txt", for: html, now: now)
+    }
+
+    /// owner が返信欄に貼った画像 (PNG) を新しいファイル `<HTML の名前>.image-<時刻>.png` に書き、書いたファイルを返す。
+    ///
+    /// 冪等にしない: 貼るたびに別のファイルを作る (同じ画像を 2 回貼った時も、返信の文に入れた 2 つのパスがそれぞれ開けるようにするため)。
+    @discardableResult
+    static func writeImage(png: Data, html: URL, now: Date = Date()) throws -> URL {
+        try write(png, kind: "image", fileExtension: "png", for: html, now: now)
     }
 
     /// ページに付いたファイルを、名前の順 (= 時刻の順) で返す。
@@ -72,13 +80,13 @@ enum ReplyFiles {
         html.deletingPathExtension().lastPathComponent
     }
 
-    private static func write(_ data: Data, kind: Kind, for html: URL, now: Date) throws -> URL {
+    /// `<HTML の名前>.<kind>-<時刻>.<fileExtension>` を新しく作る。同じ時刻の名前が既にあれば連番を足す。
+    private static func write(_ data: Data, kind: String, fileExtension: String, for html: URL, now: Date) throws -> URL {
         let directory = html.deletingLastPathComponent()
-        let base = "\(stem(html)).\(kind.rawValue)-\(timestamp(now))"
+        let base = "\(stem(html)).\(kind)-\(timestamp(now))"
         var attempt = 1
         while true {
-            let name = attempt == 1 ? "\(base).txt" : "\(base)-\(attempt).txt"
-            let url = directory.appendingPathComponent(name)
+            let url = directory.appendingPathComponent(attempt == 1 ? "\(base).\(fileExtension)" : "\(base)-\(attempt).\(fileExtension)")
             do {
                 try data.write(to: url, options: .withoutOverwriting)
                 return url

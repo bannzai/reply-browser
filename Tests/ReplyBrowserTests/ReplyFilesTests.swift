@@ -55,6 +55,20 @@ final class ReplyFilesTests: XCTestCase {
         XCTAssertEqual(ReplyFiles.files(.closed, for: html), [marker])
     }
 
+    func testWriteImageCreatesAPNGFileNextToHTMLAndKeepsImagesAtTheSameInstant() throws {
+        let now = Date(timeIntervalSince1970: 1_796_778_123.5)
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01])
+        let first = try ReplyFiles.writeImage(png: png, html: html, now: now)
+        let second = try ReplyFiles.writeImage(png: png, html: html, now: now)
+
+        XCTAssertEqual(first.deletingLastPathComponent().standardizedFileURL.path, directory.standardizedFileURL.path)
+        XCTAssertEqual(first.lastPathComponent, "question.image-\(ReplyFiles.timestamp(now)).png")
+        XCTAssertEqual(second.lastPathComponent, "question.image-\(ReplyFiles.timestamp(now))-2.png")
+        XCTAssertEqual(try Data(contentsOf: first), png)
+        XCTAssertEqual(ReplyFiles.files(.reply, for: html).count, 0, "画像は返信に数えない")
+        XCTAssertEqual(ReplyFiles.files(.closed, for: html).count, 0, "画像は閉じた印に数えない")
+    }
+
     func testClosedMarkerIsEmpty() throws {
         let marker = try ReplyFiles.writeClosedMarker(for: html, now: Date(timeIntervalSince1970: 1_000))
 
