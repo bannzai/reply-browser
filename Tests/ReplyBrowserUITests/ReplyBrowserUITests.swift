@@ -181,6 +181,7 @@ final class ReplyBrowserUITests: XCTestCase {
         let sent = NSPredicate(format: "value CONTAINS %@", "1")
         wait(for: [expectation(for: sent, evaluatedWith: app.staticTexts[AccessibilityID.replyCount])], timeout: 10)
         XCTAssertEqual(files(in: directory, containing: ".reply-").count, 1)
+        XCTAssertEqual(editor.value as? String, "", "送信すると返信欄が空になる")
         XCTAssertEqual(files(in: directory, containing: ".closed-").count, 0, "送信だけでは閉じた印を作らない")
         XCTAssertTrue(app.outlines.staticTexts["Second question"].exists, "送信の後もタブが一覧に残る")
 

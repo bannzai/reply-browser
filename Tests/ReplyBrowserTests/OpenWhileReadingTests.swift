@@ -71,22 +71,30 @@ final class OpenWhileReadingTests: XCTestCase {
     /// 質問のウインドウに出ている返信欄。ページを選んでいない時は nil。
     private func replyEditor() -> NSTextView? {
         /// view とその下の view のうち、最初に見つかった、書き込める NSTextView を返す。無ければ nil。
-        func find(in view: NSView) -> NSTextView? {
+        func find(view: NSView) -> NSTextView? {
             if let textView = view as? NSTextView, textView.isEditable {
                 return textView
             }
             for subview in view.subviews {
-                if let found = find(in: subview) {
+                if let found = find(view: subview) {
                     return found
                 }
             }
             return nil
         }
-        return pageWindow()?.contentView.flatMap { find(in: $0) }
+        return pageWindow()?.contentView.flatMap { find(view: $0) }
+    }
+
+    /// メニュー「質問」の title の項目を選ぶ (owner が ⇧⌘[・⇧⌘] でタブを移る時と同じ処理が動く)。
+    private func chooseQuestionMenuItem(title: String) throws {
+        let menu = try XCTUnwrap(NSApp.mainMenu?.items.first { $0.title == "質問" }?.submenu, "メニュー「質問」がある")
+        let index = menu.indexOfItem(withTitle: title)
+        XCTAssertGreaterThanOrEqual(index, 0, "メニュー「質問」に「\(title)」がある")
+        menu.performActionForItem(at: index)
     }
 
     /// page のタブの返信欄の文として、アプリが保存した文。
-    private func savedDraft(of page: URL) -> String? {
+    private func savedDraft(page: URL) -> String? {
         savedTabs()?.tabs.first { $0.fileURL.lastPathComponent == page.lastPathComponent }?.draft
     }
 
@@ -224,7 +232,7 @@ final class OpenWhileReadingTests: XCTestCase {
         let editor = try XCTUnwrap(replyEditor())
         XCTAssertTrue(try XCTUnwrap(pageWindow()).makeFirstResponder(editor), stateDescription())
         editor.insertText("確定", replacementRange: NSRange(location: NSNotFound, length: 0))
-        waitUntil("確定した文字が保存される") { self.savedDraft(of: reading) == "確定" }
+        waitUntil("確定した文字が保存される") { self.savedDraft(page: reading) == "確定" }
         let committedAt = Date()
         waitUntil("確定してから 0.5 秒、画面の更新が終わるのを待つ") { Date().timeIntervalSince(committedAt) > 0.5 }
         editor.setMarkedText("みかくてい", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -232,6 +240,7 @@ final class OpenWhileReadingTests: XCTestCase {
         waitUntil("変換を始めてから 0.5 秒、画面の更新を待つ") { Date().timeIntervalSince(composingSince) > 0.5 }
         XCTAssertTrue(editor.hasMarkedText(), "ページが届く前は、変換している最中のまま。返信欄=\(editor.string)")
         XCTAssertEqual(editor.string, "確定みかくてい", "ページが届く前の返信欄")
+        XCTAssertEqual(savedDraft(page: reading), "確定", "確定していない文字は、返信欄の文として保存されない")
 
         try openWithLaunchServices(makePage())
         let arrivedAt = Date()
@@ -243,8 +252,39 @@ final class OpenWhileReadingTests: XCTestCase {
         XCTAssertTrue(firstResponder === editor, "入力の宛先が返信欄のまま。宛先=\(String(describing: firstResponder))")
         XCTAssertTrue(editor.hasMarkedText(), "ページが届いた後も、変換している最中のまま。返信欄=\(editor.string)")
         XCTAssertEqual(editor.string, "確定みかくてい", "ページが届いた後の返信欄")
+        XCTAssertEqual(savedDraft(page: reading), "確定", "ページが届いた時に保存された返信欄の文に、確定していない文字は入らない")
         editor.insertText("未確定", replacementRange: editor.markedRange())
-        waitUntil("確定した文字が、読んでいるページの返信欄の文として保存される") { self.savedDraft(of: reading) == "確定未確定" }
-        XCTAssertEqual(savedDraft(of: reading), "確定未確定", "保存された返信欄の文")
+        waitUntil("確定した文字が、読んでいるページの返信欄の文として保存される") { self.savedDraft(page: reading) == "確定未確定" }
+        XCTAssertEqual(savedDraft(page: reading), "確定未確定", "保存された返信欄の文")
+    }
+
+    /// 返信欄で日本語を変換している最中に別のタブへ移ると、移った先のタブの返信欄が出て、前のタブで変換していた文字は混ざらない。
+    /// 前のタブへ戻ると、確定していた文字が返信欄に出る。
+    func testMovingToAnotherTabWhileComposingShowsTheReplyFieldOfThatTab() throws {
+        let reading = try startReadingAPage()
+        waitUntil("読んでいるページの返信欄が出る") { self.replyEditor() != nil }
+        let editor = try XCTUnwrap(replyEditor())
+        XCTAssertTrue(try XCTUnwrap(pageWindow()).makeFirstResponder(editor), stateDescription())
+        editor.insertText("確定", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let other = try makePage()
+        try openWithLaunchServices(other)
+        waitUntil("確定した文字が保存される") { self.savedDraft(page: reading) == "確定" }
+        let arrivedAt = Date()
+        waitUntil("ページが届いてから 0.5 秒、画面の更新が終わるのを待つ") { Date().timeIntervalSince(arrivedAt) > 0.5 }
+        XCTAssertEqual(savedTabs()?.selectedFileName, reading.lastPathComponent, stateDescription())
+        editor.setMarkedText("みかくてい", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(editor.hasMarkedText(), "タブを移る前は、変換している最中。返信欄=\(editor.string)")
+
+        try chooseQuestionMenuItem(title: "次の質問")
+
+        waitUntil("届いたページのタブへ移る") { self.savedTabs()?.selectedFileName == other.lastPathComponent }
+        waitUntil("移った先のタブの返信欄は空") { self.replyEditor().map { $0 !== editor && $0.string.isEmpty } ?? false }
+        XCTAssertEqual(savedDraft(page: other), "", "移った先のタブの返信欄の文として、前のタブの文字は保存されない")
+
+        try chooseQuestionMenuItem(title: "前の質問")
+
+        waitUntil("読んでいたページのタブへ戻る") { self.savedTabs()?.selectedFileName == reading.lastPathComponent }
+        waitUntil("戻ったタブの返信欄に、確定していた文字が出る") { self.replyEditor()?.string.hasPrefix("確定") ?? false }
+        XCTAssertEqual(savedDraft(page: other), "", "戻った後も、移った先のタブの返信欄の文は空")
     }
 }
