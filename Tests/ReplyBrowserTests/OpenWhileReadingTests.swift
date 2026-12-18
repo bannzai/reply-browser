@@ -224,6 +224,9 @@ final class OpenWhileReadingTests: XCTestCase {
         let editor = try XCTUnwrap(replyEditor())
         XCTAssertTrue(try XCTUnwrap(pageWindow()).makeFirstResponder(editor), stateDescription())
         editor.insertText("確定", replacementRange: NSRange(location: NSNotFound, length: 0))
+        waitUntil("確定した文字が保存される") { self.savedDraft(of: reading) == "確定" }
+        let committedAt = Date()
+        waitUntil("確定してから 0.5 秒、画面の更新が終わるのを待つ") { Date().timeIntervalSince(committedAt) > 0.5 }
         editor.setMarkedText("みかくてい", selectedRange: NSRange(location: 5, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
         let composingSince = Date()
         waitUntil("変換を始めてから 0.5 秒、画面の更新を待つ") { Date().timeIntervalSince(composingSince) > 0.5 }
