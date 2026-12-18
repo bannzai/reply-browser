@@ -164,13 +164,11 @@ private struct ReplyPane: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier(AccessibilityID.replyCount)
             }
-            TextEditor(text: draft)
-                .font(.body.monospaced())
-                .scrollContentBackground(.hidden)
+            ReplyEditor(text: draft)
+                .id(tab.id)
                 .padding(6)
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(nsColor: .separatorColor)))
-                .accessibilityIdentifier(AccessibilityID.replyEditor)
             HStack {
                 Button("返信せずに閉じる") { model.requestClose(tab.id) }
                     .accessibilityIdentifier(AccessibilityID.closeTabButton)
