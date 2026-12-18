@@ -45,6 +45,8 @@ struct ReplyEditor: NSViewRepresentable {
         var text: Binding<String>
         /// 欄と `text` が最後に同じだった時の文。変換している最中に `text` がこの文から変わっていれば、欄の外で変わっている。
         private var synced = ""
+        /// `show` が欄の文字を置き換えている最中か。その間に欄が出す変化の通知は、確定した文字として書き戻さない。
+        private var isShowing = false
 
         /// text を書き戻す先にして作る。
         init(text: Binding<String>) {
@@ -55,14 +57,17 @@ struct ReplyEditor: NSViewRepresentable {
         /// 変換している最中に text が欄の外で変わっていた時は、変換をやめて text を出す (確定していない文字は消える)。
         func show(text: String, textView: NSTextView) {
             guard textView.string != text, !(textView.hasMarkedText() && text == synced) else { return }
-            textView.inputContext?.discardMarkedText()
-            textView.string = text
             synced = text
+            isShowing = true
+            textView.inputContext?.discardMarkedText()
+            textView.unmarkText()
+            textView.string = text
+            isShowing = false
         }
 
-        /// 欄の文字が変わった通知を受け、変換している最中でなければ欄の文を `text` へ書く。
+        /// 欄の文字が変わった通知を受け、変換している最中でも `show` の置き換えの最中でもなければ、欄の文を `text` へ書く。
         func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView, !textView.hasMarkedText() else { return }
+            guard !isShowing, let textView = notification.object as? NSTextView, !textView.hasMarkedText() else { return }
             synced = textView.string
             text.wrappedValue = textView.string
         }
