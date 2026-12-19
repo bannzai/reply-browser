@@ -186,7 +186,8 @@ final class ReplyBrowserUITests: XCTestCase {
 
         try Data().write(to: directory.appendingPathComponent("question.delivered-29991231-000001-000.txt"))
 
-        wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: undelivered)], timeout: 10, "delivered が書かれると消える")
+        // delivered が書かれると消える。
+        wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: undelivered)], timeout: 10)
     }
 
     func testSendKeepsTheTabOpenAndClosingWithoutADraftWritesOnlyAMarker() throws {
