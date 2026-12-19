@@ -167,6 +167,28 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertEqual(files(in: page.deletingLastPathComponent(), containing: ".closed-").count, 1, "アプリは閉じた印を足さない")
     }
 
+    func testAClosedQuestionWhoseReplyIsUndeliveredIsShownWithTheReasonUntilDelivered() throws {
+        let page = try makePage(title: "Undelivered question")
+        let app = launch(opening: page)
+        let directory = page.deletingLastPathComponent()
+        XCTAssertTrue(app.outlines.staticTexts["Undelivered question"].waitForExistence(timeout: 20))
+        app.buttons[AccessibilityID.closeTabButton].click()
+        XCTAssertTrue(app.staticTexts["質問はありません"].waitForExistence(timeout: 10))
+
+        // 名前の時刻は、タブを開いた時刻より後であればよい (アプリは名前の時刻だけを比べる)。
+        try Data("入力欄が空でない (input_not_empty)".utf8).write(to: directory.appendingPathComponent("question.undelivered-29991231-000000-000.txt"))
+
+        let undelivered = app.descendants(matching: .any)[AccessibilityID.undeliveredList]
+        XCTAssertTrue(undelivered.waitForExistence(timeout: 10), "タブを閉じた後も、アプリを操作しなくても届いていないことが出る")
+        XCTAssertTrue(undelivered.staticTexts["Undelivered question"].exists)
+        XCTAssertTrue(undelivered.staticTexts["入力欄が空でない (input_not_empty)"].exists, "ページを作る側が書いた理由が出る")
+        saveScreenshot(app, name: "undelivered")
+
+        try Data().write(to: directory.appendingPathComponent("question.delivered-29991231-000001-000.txt"))
+
+        wait(for: [expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: undelivered)], timeout: 10, "delivered が書かれると消える")
+    }
+
     func testSendKeepsTheTabOpenAndClosingWithoutADraftWritesOnlyAMarker() throws {
         let page = try makePage(title: "Second question")
         let app = launch(opening: page)

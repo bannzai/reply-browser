@@ -34,6 +34,8 @@ extension QuestionTab {
 private struct SavedState: Codable {
     var tabs: [QuestionTab]
     var selection: QuestionTab.ID?
+    /// `AppModel.closedTabs`。この値を持たない版が保存した状態から読んだ時は nil。
+    var closedTabs: [QuestionTab]?
 }
 
 /// 開いている質問ページの一覧と、返信の送信・タブを閉じる操作。
@@ -49,6 +51,10 @@ final class AppModel: ObservableObject {
     @Published var closeConfirmation: QuestionTab.ID?
     /// 画面に出す失敗の文 (返信を書けなかった等)。
     @Published var errorMessage: String?
+    /// 閉じたタブのうち、返信が agent に届いたか (ページを作る側が書く `undelivered`・`delivered` のファイル) をまだ見ているもの。閉じた順。
+    @Published private(set) var closedTabs: [QuestionTab] = []
+    /// `closedTabs` のうち、返信が agent に届いていないとみなすタブと、その理由 (`ReplyFiles.undeliveredReason`)。`syncWithFiles` が更新する。
+    @Published private(set) var undeliveredReasons: [QuestionTab.ID: String] = [:]
 
     private let stateFile: URL
     private let now: () -> Date
@@ -217,8 +223,9 @@ final class AppModel: ObservableObject {
         removeTab(index: index)
     }
 
-    /// アプリの外 (同じファイルの決まりで返信と閉じた印を書く、ほかの画面) で起きたことを、開いているタブへ写す。
-    /// タブを開いた後の閉じた印があるページのタブを、閉じた印を足さずに一覧から外し、返信の数が変わっていれば表示を更新させる。
+    /// アプリの外 (同じファイルの決まりで返信と閉じた印を書く、ほかの画面と、返信を届けたかを書くページを作る側) で起きたことを、タブへ写す。
+    /// タブを開いた後の閉じた印があるページのタブを、閉じた印を足さずに一覧から外し、返信の数が変わっていれば表示を更新させ、
+    /// 閉じたタブの、返信が届いていないとみなすかを読み直す。
     func syncWithFiles() {
         for tab in tabs where ReplyFiles.isClosed(html: tab.fileURL, openedAt: tab.openedAt) {
             guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { continue }
@@ -229,11 +236,50 @@ final class AppModel: ObservableObject {
             syncedReplyCounts = replyCounts
             objectWillChange.send()
         }
+        syncDelivery()
     }
 
-    /// タブを一覧から外し、選んでいたタブなら隣のタブを選ぶ。そのタブを閉じる確認を出していれば取り下げる。
+    /// 閉じたページで、返信を届けたかを示すファイルが 1 つも出ないまま、閉じた印の時刻からこの秒数が経ったら、`closedTabs` から外す。
+    // bannzai/castle の owner-question の見張りは、閉じた印を見てから 30 秒ごとに最大 120 回 (約 1 時間) 送り直し、その後は書かない。
+    // 1 回の送り直しにかかる時間 (tmux-send-prompt の到達の確認で数秒) の分の余裕を見て 2 倍にする。
+    // 上限を置くのは、届け先の見張りが無いページ (owner-question 以外が開いたページ) を見続けないため。
+    static let deliveryWatchLimit: TimeInterval = 2 * 60 * 60
+
+    /// 閉じたタブ `id` を、返信が届いたかを見るのをやめて `closedTabs` から外す (owner が「届いていない」の表示を消す時)。
+    func dismissUndelivered(_ id: QuestionTab.ID) {
+        guard closedTabs.contains(where: { $0.id == id }) else { return }
+        closedTabs.removeAll { $0.id == id }
+        undeliveredReasons[id] = nil
+        save()
+    }
+
+    /// `closedTabs` の、返信が届いていないとみなすタブの理由を読み直し、届いた・HTML が消えた・見る上限を過ぎたタブを外す。
+    private func syncDelivery() {
+        let reasons = Dictionary(uniqueKeysWithValues: closedTabs.compactMap { tab in
+            ReplyFiles.undeliveredReason(html: tab.fileURL, openedAt: tab.openedAt).map { (tab.id, $0) }
+        })
+        let cutoff = ReplyFiles.timestamp(now().addingTimeInterval(-Self.deliveryWatchLimit))
+        let watching = closedTabs.filter { tab in
+            guard FileManager.default.fileExists(atPath: tab.fileURL.path) else { return false }
+            if reasons[tab.id] != nil { return true }
+            return ReplyFiles.latestTimestamp(.delivered, html: tab.fileURL, openedAt: tab.openedAt) == nil
+                && ReplyFiles.latestTimestamp(.closed, html: tab.fileURL, openedAt: tab.openedAt).map { $0 >= cutoff } == true
+        }
+        if watching != closedTabs {
+            closedTabs = watching
+            save()
+        }
+        if reasons != undeliveredReasons {
+            undeliveredReasons = reasons
+        }
+    }
+
+    /// タブを一覧から外して `closedTabs` に移し、選んでいたタブなら隣のタブを選ぶ。そのタブを閉じる確認を出していれば取り下げる。
+    /// 同じページの前の回の閉じたタブは、新しく閉じたタブに入れ替える (前の回のファイルは `openedAt` の前にあり、新しいタブでは数えない)。
     private func removeTab(index: Int) {
         let id = tabs[index].id
+        closedTabs.removeAll { $0.fileURL == tabs[index].fileURL }
+        closedTabs.append(tabs[index])
         tabs.remove(at: index)
         reloadCounts[id] = nil
         if closeConfirmation == id {
@@ -266,13 +312,13 @@ final class AppModel: ObservableObject {
             return tab
         }
         selection = tabs.contains { $0.id == state.selection } ? state.selection : tabs.first?.id
+        closedTabs = (state.closedTabs ?? []).filter { FileManager.default.fileExists(atPath: $0.fileURL.path) }
     }
 
     private func save() {
         do {
             try FileManager.default.createDirectory(at: stateFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(SavedState(tabs: tabs, selection: selection))
-            try data.write(to: stateFile, options: .atomic)
+            try JSONEncoder().encode(SavedState(tabs: tabs, selection: selection, closedTabs: closedTabs)).write(to: stateFile, options: .atomic)
         } catch {
             errorMessage = "開いているタブを保存できませんでした: \(error.localizedDescription)"
         }
