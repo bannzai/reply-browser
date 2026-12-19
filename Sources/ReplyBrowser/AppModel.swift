@@ -269,8 +269,10 @@ final class AppModel: ObservableObject {
             closedTabs = watching
             save()
         }
-        if reasons != undeliveredReasons {
-            undeliveredReasons = reasons
+        // HTML が消えたタブは、undelivered が残っていても見るのをやめたため、理由も出さない。
+        let watchingReasons = reasons.filter { reason in watching.contains { $0.id == reason.key } }
+        if watchingReasons != undeliveredReasons {
+            undeliveredReasons = watchingReasons
         }
     }
 
