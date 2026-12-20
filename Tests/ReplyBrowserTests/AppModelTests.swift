@@ -687,4 +687,33 @@ final class AppModelTests: XCTestCase {
 
         XCTAssertEqual(AppModel(stateDirectory: stateDirectory).closedTabs, [], "起動し直した時点で、HTML が消えた閉じたタブを戻さない")
     }
+
+    func testReopeningAClosedPageRemovesItFromTheUndeliveredList() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        model.open(page)
+        clock.now.addTimeInterval(1)
+        model.close(try XCTUnwrap(model.selection))
+        try writeDeliveryMarker(kind: .undelivered, page: page, content: "入力欄が空でない", date: clock.now.addingTimeInterval(1))
+        model.syncWithFiles()
+        XCTAssertEqual(model.undeliveredReasons.count, 1)
+
+        clock.now.addTimeInterval(2)
+        model.open(page)
+
+        XCTAssertEqual(model.closedTabs, [], "開いているページを、閉じた質問の一覧に出さない")
+        XCTAssertEqual(model.undeliveredReasons, [:])
+    }
+
+    func testAClosedTabDoesNotKeepTheDiscardedDraft() throws {
+        let model = makeModel()
+        model.open(try makePage("a"))
+        let id = try XCTUnwrap(model.selection)
+        model.setDraft("送らなかった下書き", for: id)
+        model.close(id)
+
+        XCTAssertEqual(model.closedTabs.map(\.draft), [""])
+        XCTAssertEqual(AppModel(stateDirectory: stateDirectory).closedTabs.map(\.draft), [""], "送らなかった下書きを保存しない")
+    }
 }

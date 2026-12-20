@@ -86,7 +86,7 @@ enum ReplyFiles {
     ///
     /// 名前の時刻の部分を文字列として比べる (`timestamp` の形は、文字列の順が時刻の順になる)。
     static func latestTimestamp(kind: Kind, html: URL, openedAt: String) -> String? {
-        latestFile(kind: kind, html: html, openedAt: openedAt).map { String(time(file: $0, kind: kind, html: html).prefix(timestampFormat.count)) }
+        latestFile(kind: kind, html: html, openedAt: openedAt).map { timestamp(file: $0, kind: kind, html: html) }
     }
 
     /// `openedAt` (`timestamp` の形) より後に、ページを作る側が「返信を agent に届けられない」と書いていて、まだ届いていないなら、
@@ -95,25 +95,48 @@ enum ReplyFiles {
     /// いちばん新しい `undelivered` の時刻が、いちばん新しい `delivered` の時刻より後にある時に、届いていないとみなす
     /// (README「ファイルの決まり」)。2 つが同じ時刻の時は、どちらが後か分からないため、届いたものとして扱う。
     static func undeliveredReason(html: URL, openedAt: String) -> String? {
-        guard let undelivered = latestFile(kind: .undelivered, html: html, openedAt: openedAt),
-              let undeliveredAt = latestTimestamp(kind: .undelivered, html: html, openedAt: openedAt) else { return nil }
-        if let deliveredAt = latestTimestamp(kind: .delivered, html: html, openedAt: openedAt), deliveredAt >= undeliveredAt {
+        guard let undelivered = latestFile(kind: .undelivered, html: html, openedAt: openedAt) else { return nil }
+        if let deliveredAt = latestTimestamp(kind: .delivered, html: html, openedAt: openedAt),
+           deliveredAt >= timestamp(file: undelivered, kind: .undelivered, html: html) {
             return nil
         }
         return (try? String(contentsOf: undelivered, encoding: .utf8))?
-            .split(whereSeparator: \.isNewline).first
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).first
             // 理由が読めない・空の時も、届いていないことは owner に出すため、理由が無いことを空文字で表す。
             .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
     }
 
     /// ページに付いた kind のファイルのうち、名前の時刻が `openedAt` より後で、いちばん新しいもの。無ければ nil。
     ///
-    /// `files` の名前の順ではなく、拡張子を除いた名前の時刻の部分で比べる (同じ時刻の 2 つ目に付く連番 `-2` は、
-    /// 拡張子 `.txt` を残した名前の順では、連番の無い 1 つ目より前に並ぶため)。
+    /// `files` の名前の順ではなく、名前の時刻、同じ時刻なら連番 (無ければ 1) の数で比べる (名前の順では、連番 `-2` が
+    /// 連番の無い 1 つ目より前に、`-10` が `-9` より前に並ぶため)。
     private static func latestFile(kind: Kind, html: URL, openedAt: String) -> URL? {
         files(kind, for: html)
-            .filter { time(file: $0, kind: kind, html: html).prefix(openedAt.count) > openedAt }
-            .max { time(file: $0, kind: kind, html: html) < time(file: $1, kind: kind, html: html) }
+            .filter { timestamp(file: $0, kind: kind, html: html) > openedAt }
+            .max { order(file: $0, kind: kind, html: html) < order(file: $1, kind: kind, html: html) }
+    }
+
+    /// kind のファイル `file` の名前の時刻 (`timestamp` の形。同じ時刻の 2 つ目からの連番は含めない)。
+    private static func timestamp(file: URL, kind: Kind, html: URL) -> String {
+        String(time(file: file, kind: kind, html: html).prefix(timestampFormat.count))
+    }
+
+    /// kind のファイル `file` の、書かれた順の比べ方 (名前の時刻と、同じ時刻の何番目か)。
+    private static func order(file: URL, kind: Kind, html: URL) -> Order {
+        let time = time(file: file, kind: kind, html: html)
+        return Order(timestamp: String(time.prefix(timestampFormat.count)), sequence: Int(time.dropFirst(timestampFormat.count + 1)) ?? 1)
+    }
+
+    /// 同じページの同じ種類のファイルが書かれた順。時刻が同じなら連番の数で比べる。
+    private struct Order: Comparable {
+        /// 名前の時刻 (`timestamp` の形)。
+        let timestamp: String
+        /// 同じ時刻の何番目か (連番の無い 1 つ目は 1)。
+        let sequence: Int
+
+        static func < (lhs: Order, rhs: Order) -> Bool {
+            (lhs.timestamp, lhs.sequence) < (rhs.timestamp, rhs.sequence)
+        }
     }
 
     /// kind のファイル `file` の名前の、時刻の部分 (`timestamp` の形と、同じ時刻の 2 つ目からの連番)。

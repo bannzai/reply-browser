@@ -90,6 +90,9 @@ final class AppModel: ObservableObject {
             )
             tabs.append(tab)
             opened = tab.id
+            // 開き直したページは、閉じた後の届いていない表示に出さない (届いたかは新しいタブの後の回のファイルで見る)。
+            closedTabs.removeAll { $0.fileURL == fileURL }
+            undeliveredReasons = undeliveredReasons.filter { id, _ in closedTabs.contains { $0.id == id } }
         }
         if !keepingSelection || selectedTab == nil {
             selection = opened
@@ -281,7 +284,11 @@ final class AppModel: ObservableObject {
     private func removeTab(index: Int) {
         let id = tabs[index].id
         closedTabs.removeAll { $0.fileURL == tabs[index].fileURL }
-        closedTabs.append(tabs[index])
+        // 送信しなかった下書きは、閉じたら残さない。
+        var closed = tabs[index]
+        closed.draft = ""
+        closed.copiedText = ""
+        closedTabs.append(closed)
         tabs.remove(at: index)
         reloadCounts[id] = nil
         if closeConfirmation == id {

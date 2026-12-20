@@ -219,4 +219,20 @@ final class ReplyFilesTests: XCTestCase {
 
         XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "", "読めなくても、届いていないとみなす")
     }
+
+    func testUndeliveredReasonIsEmptyWhenTheFirstLineIsEmpty() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        try writeDeliveryMarker(kind: .undelivered, content: "\n2 行目", date: opened.addingTimeInterval(1))
+
+        XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "", "2 行目を理由にしない")
+    }
+
+    func testUndeliveredReasonComparesTheSequenceAtTheSameInstantAsANumber() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        let undeliveredAt = ReplyFiles.timestamp(opened.addingTimeInterval(1))
+        try Data("9 つ目".utf8).write(to: directory.appendingPathComponent("question.undelivered-\(undeliveredAt)-9.txt"))
+        try Data("10 つ目".utf8).write(to: directory.appendingPathComponent("question.undelivered-\(undeliveredAt)-10.txt"))
+
+        XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "10 つ目")
+    }
 }
