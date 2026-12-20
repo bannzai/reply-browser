@@ -529,6 +529,7 @@ final class AppModelTests: XCTestCase {
     }
 
     /// ページを作る側が書く形で、page に kind の印 (`question.<kind>-<時刻>.txt`) を content の中身で書く。
+    // delivered の印と理由の無い undelivered は中身が空のため、空を既定にする。
     private func writeDeliveryMarker(kind: ReplyFiles.Kind, page: URL, content: String = "", date: Date) throws {
         try Data(content.utf8).write(
             to: page.deletingLastPathComponent().appendingPathComponent("question.\(kind.rawValue)-\(ReplyFiles.timestamp(date)).txt")
@@ -650,5 +651,40 @@ final class AppModelTests: XCTestCase {
 
         XCTAssertEqual(model.closedTabs.map(\.id), [reopened])
         XCTAssertEqual(model.undeliveredReasons, [:], "前の回の印は、開き直したタブでは数えない")
+    }
+
+    func testClosingTwoPagesKeepsBothInClosedOrderAndDismissingOneKeepsTheOther() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let pageA = try makePage("a")
+        let pageB = try makePage("b")
+        model.open(pageA)
+        let idA = try XCTUnwrap(model.selection)
+        model.open(pageB)
+        let idB = try XCTUnwrap(model.selection)
+        clock.now.addTimeInterval(1)
+        model.close(idA)
+        model.close(idB)
+        try writeDeliveryMarker(kind: .undelivered, page: pageA, content: "a の理由", date: clock.now.addingTimeInterval(1))
+        try writeDeliveryMarker(kind: .undelivered, page: pageB, content: "b の理由", date: clock.now.addingTimeInterval(1))
+
+        model.syncWithFiles()
+        XCTAssertEqual(model.closedTabs.map(\.id), [idA, idB])
+        XCTAssertEqual(model.undeliveredReasons, [idA: "a の理由", idB: "b の理由"])
+
+        model.dismissUndelivered(tabID: idA)
+        XCTAssertEqual(model.closedTabs.map(\.id), [idB])
+        XCTAssertEqual(model.undeliveredReasons, [idB: "b の理由"], "消したものだけを外す")
+    }
+
+    func testRestoringDropsClosedTabsWhosePageIsGone() throws {
+        let model = makeModel()
+        let page = try makePage("a")
+        model.open(page)
+        model.close(try XCTUnwrap(model.selection))
+        XCTAssertEqual(model.closedTabs.count, 1)
+        try FileManager.default.removeItem(at: page)
+
+        XCTAssertEqual(AppModel(stateDirectory: stateDirectory).closedTabs, [], "起動し直した時点で、HTML が消えた閉じたタブを戻さない")
     }
 }

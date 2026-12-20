@@ -143,6 +143,7 @@ private struct UndeliveredList: View {
     /// 閉じたタブと、返信が届いていないとみなすタブの理由を持つモデル。
     @EnvironmentObject private var model: AppModel
 
+    /// 届いていない質問が 1 つも無い時は何も出さない。
     var body: some View {
         if model.closedTabs.contains(where: { model.undeliveredReasons[$0.id] != nil }) {
             VStack(alignment: .leading, spacing: 8) {
@@ -164,13 +165,14 @@ private struct UndeliveredList: View {
 
 /// 返信が agent に届いていない、閉じた質問 1 つの行。
 private struct UndeliveredRow: View {
-    /// 閉じた質問のタブ。題と、Finder で表示するページのファイルを使う。
+    /// 閉じた質問のタブ。題を出す。
     let tab: QuestionTab
     /// ページを作る側が書いた、届けられない理由。空なら理由の行を出さない。
     let reason: String
     /// owner が表示を消した時に呼ぶ。
     let dismiss: () -> Void
 
+    /// 見出し・題・理由 (空なら出さない) と、表示を消すボタン。
     var body: some View {
         HStack(alignment: .top, spacing: 6) {
             VStack(alignment: .leading, spacing: 2) {
@@ -196,11 +198,6 @@ private struct UndeliveredRow: View {
         }
         .padding(8)
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
-        .contextMenu {
-            Button("Finder で表示") {
-                NSWorkspace.shared.activateFileViewerSelecting([tab.fileURL])
-            }
-        }
     }
 }
 

@@ -128,6 +128,7 @@ final class ReplyFilesTests: XCTestCase {
     }
 
     /// ページを作る側が書く形で、kind の印 (`question.<kind>-<時刻>.txt`) を content の中身で書く。
+    // delivered の印と理由の無い undelivered は中身が空のため、空を既定にする。
     private func writeDeliveryMarker(kind: ReplyFiles.Kind, content: String = "", date: Date) throws {
         try Data(content.utf8).write(
             to: directory.appendingPathComponent("question.\(kind.rawValue)-\(ReplyFiles.timestamp(date)).txt"), options: .withoutOverwriting
@@ -171,9 +172,11 @@ final class ReplyFilesTests: XCTestCase {
 
     func testUndeliveredReasonReadsTheSecondMarkerAtTheSameInstant() throws {
         let opened = Date(timeIntervalSince1970: 2_000)
-        let at = opened.addingTimeInterval(1)
-        try writeDeliveryMarker(kind: .undelivered, content: "1 つ目", date: at)
-        try Data("同じ時刻の 2 つ目".utf8).write(to: directory.appendingPathComponent("question.undelivered-\(ReplyFiles.timestamp(at))-2.txt"))
+        let undeliveredDate = opened.addingTimeInterval(1)
+        try writeDeliveryMarker(kind: .undelivered, content: "1 つ目", date: undeliveredDate)
+        try Data("同じ時刻の 2 つ目".utf8).write(
+            to: directory.appendingPathComponent("question.undelivered-\(ReplyFiles.timestamp(undeliveredDate))-2.txt")
+        )
 
         XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "同じ時刻の 2 つ目")
     }
@@ -206,5 +209,14 @@ final class ReplyFilesTests: XCTestCase {
         try writeDeliveryMarker(kind: .undelivered, content: "  入力欄が空でない  \n", date: opened.addingTimeInterval(1))
 
         XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "入力欄が空でない")
+    }
+
+    func testUndeliveredReasonIsEmptyWhenTheMarkerCannotBeReadAsUTF8() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        try Data([0xFF, 0xFE, 0xFD]).write(
+            to: directory.appendingPathComponent("question.undelivered-\(ReplyFiles.timestamp(opened.addingTimeInterval(1))).txt")
+        )
+
+        XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "", "読めなくても、届いていないとみなす")
     }
 }
