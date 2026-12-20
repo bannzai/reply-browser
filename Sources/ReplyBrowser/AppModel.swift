@@ -313,8 +313,8 @@ final class AppModel: ObservableObject {
             tab.openedAt = restoredAt
             return tab
         }
-        selection = tabs.contains { $0.id == state.selection } ? state.selection : tabs.first?.id
         closedTabs = (state.closedTabs ?? []).filter { FileManager.default.fileExists(atPath: $0.fileURL.path) }
+        selection = tabs.contains { $0.id == state.selection } ? state.selection : tabs.first?.id
     }
 
     private func save() {

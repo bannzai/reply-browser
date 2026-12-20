@@ -554,6 +554,9 @@ final class AppModelTests: XCTestCase {
         let restarted = AppModel(stateDirectory: stateDirectory, now: { clock.now })
         restarted.syncWithFiles()
         XCTAssertEqual(restarted.undeliveredReasons, [id: "入力欄が空でない (input_not_empty)"], "アプリを起動し直しても出し続ける")
+        let restartedAgain = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        restartedAgain.syncWithFiles()
+        XCTAssertEqual(restartedAgain.undeliveredReasons, [id: "入力欄が空でない (input_not_empty)"], "操作を挟まずにもう一度起動し直しても出し続ける")
 
         try writeDeliveryMarker(kind: .delivered, page: page, date: clock.now.addingTimeInterval(2))
         model.syncWithFiles()
