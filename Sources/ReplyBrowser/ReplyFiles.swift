@@ -55,7 +55,7 @@ enum ReplyFiles {
         try write(png, kind: "image", fileExtension: "png", for: html, now: now)
     }
 
-    /// ページに付いたファイルを、名前の順 (= 時刻の順) で返す。
+    /// ページに付いたファイルを、名前の順で返す (同じ時刻の連番 `-2`・`-10` があると、名前の順は書かれた順にならない)。
     ///
     /// 名前の時刻の部分が `timestamp` の形 (同じ時刻の 2 つ目からは連番付き) でないファイルは返さない
     /// (名前が `<このページの名前>.<種類>-` で始まる別のページに付いたファイルを、このページのものとして数えないため)。
@@ -106,12 +106,13 @@ enum ReplyFiles {
             .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
     }
 
-    /// ページに付いた kind のファイルのうち、名前の時刻が `openedAt` より後で、いちばん新しいもの。無ければ nil。
+    /// ページに付いた kind のファイルのうち、名前の時刻が `openedAt` より後で、いちばん新しいもの。無いか、`openedAt` が空 (開いた時刻が分からない) なら nil。
     ///
     /// `files` の名前の順ではなく、名前の時刻、同じ時刻なら連番 (無ければ 1) の数で比べる (名前の順では、連番 `-2` が
     /// 連番の無い 1 つ目より前に、`-10` が `-9` より前に並ぶため)。
     private static func latestFile(kind: Kind, html: URL, openedAt: String) -> URL? {
-        files(kind, for: html)
+        guard !openedAt.isEmpty else { return nil }
+        return files(kind, for: html)
             .filter { timestamp(file: $0, kind: kind, html: html) > openedAt }
             .max { order(file: $0, kind: kind, html: html) < order(file: $1, kind: kind, html: html) }
     }
@@ -121,22 +122,12 @@ enum ReplyFiles {
         String(time(file: file, kind: kind, html: html).prefix(timestampFormat.count))
     }
 
-    /// kind のファイル `file` の、書かれた順の比べ方 (名前の時刻と、同じ時刻の何番目か)。
-    private static func order(file: URL, kind: Kind, html: URL) -> Order {
-        let time = time(file: file, kind: kind, html: html)
-        return Order(timestamp: String(time.prefix(timestampFormat.count)), sequence: Int(time.dropFirst(timestampFormat.count + 1)) ?? 1)
-    }
-
-    /// 同じページの同じ種類のファイルが書かれた順。時刻が同じなら連番の数で比べる。
-    private struct Order: Comparable {
-        /// 名前の時刻 (`timestamp` の形)。
-        let timestamp: String
-        /// 同じ時刻の何番目か (連番の無い 1 つ目は 1)。
-        let sequence: Int
-
-        static func < (lhs: Order, rhs: Order) -> Bool {
-            (lhs.timestamp, lhs.sequence) < (rhs.timestamp, rhs.sequence)
-        }
+    /// kind のファイル `file` の、書かれた順の比べ方 (名前の時刻と、同じ時刻の何番目か。連番の無い 1 つ目は 1)。
+    private static func order(file: URL, kind: Kind, html: URL) -> (timestamp: String, sequence: Int) {
+        (
+            timestamp(file: file, kind: kind, html: html),
+            Int(time(file: file, kind: kind, html: html).dropFirst(timestampFormat.count + 1)) ?? 1
+        )
     }
 
     /// kind のファイル `file` の名前の、時刻の部分 (`timestamp` の形と、同じ時刻の 2 つ目からの連番)。

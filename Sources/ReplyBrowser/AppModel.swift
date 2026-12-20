@@ -25,7 +25,7 @@ extension QuestionTab {
         title = try container.decode(String.self, forKey: .title)
         draft = try container.decode(String.self, forKey: .draft)
         copiedText = try container.decode(String.self, forKey: .copiedText)
-        // 空は「開いた時刻が分からない」の印。どの時刻の閉じた印とも比べられない値にして、前の回の閉じた印で外さない。
+        // 空は「開いた時刻が分からない」の印。ReplyFiles はどの時刻のファイルとも比べず、前の回の閉じた印で外さない。
         openedAt = try container.decodeIfPresent(String.self, forKey: .openedAt) ?? ""
     }
 }
@@ -75,6 +75,8 @@ final class AppModel: ObservableObject {
     /// 質問ページを開く。同じファイルのタブが既にあれば、タブを増やさずにそのページを読み直す (冪等)。
     /// - Parameter keepingSelection: false なら開いたページのタブを選ぶ。true なら選んでいるタブを変えず、開いたページは一覧に並ぶだけにする
     ///   (owner が読んでいるページを、後から届いたページで差し替えないため)。選んでいるタブが無い時は、true でも開いたページのタブを選ぶ。
+    ///
+    /// 閉じたページを新しいタブとして開いた時は、そのページを `closedTabs` から外す (前の回の「届いていない」の表示は消える)。
     func open(_ url: URL, keepingSelection: Bool = false) {
         // アプリの外で閉じられたページを開き直した時に、残っているタブを読み直すのではなく、新しいタブとして開くため。
         syncWithFiles()
@@ -280,10 +282,8 @@ final class AppModel: ObservableObject {
     }
 
     /// タブを一覧から外して `closedTabs` に移し、選んでいたタブなら隣のタブを選ぶ。そのタブを閉じる確認を出していれば取り下げる。
-    /// 同じページの前の回の閉じたタブは、新しく閉じたタブに入れ替える (前の回のファイルは `openedAt` の前にあり、新しいタブでは数えない)。
     private func removeTab(index: Int) {
         let id = tabs[index].id
-        closedTabs.removeAll { $0.fileURL == tabs[index].fileURL }
         // 送信しなかった下書きは、閉じたら残さない。
         var closed = tabs[index]
         closed.draft = ""

@@ -704,6 +704,7 @@ final class AppModelTests: XCTestCase {
 
         XCTAssertEqual(model.closedTabs, [], "開いているページを、閉じた質問の一覧に出さない")
         XCTAssertEqual(model.undeliveredReasons, [:])
+        XCTAssertEqual(AppModel(stateDirectory: stateDirectory, now: { clock.now }).closedTabs, [], "外したことを保存する")
     }
 
     func testAClosedTabDoesNotKeepTheDiscardedDraft() throws {
@@ -711,9 +712,11 @@ final class AppModelTests: XCTestCase {
         model.open(try makePage("a"))
         let id = try XCTUnwrap(model.selection)
         model.setDraft("送らなかった下書き", for: id)
+        model.receiveCopiedText("コピーした文", for: id)
         model.close(id)
 
         XCTAssertEqual(model.closedTabs.map(\.draft), [""])
+        XCTAssertEqual(model.closedTabs.map(\.copiedText), [""])
         XCTAssertEqual(AppModel(stateDirectory: stateDirectory).closedTabs.map(\.draft), [""], "送らなかった下書きを保存しない")
     }
 }

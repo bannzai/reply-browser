@@ -235,4 +235,11 @@ final class ReplyFilesTests: XCTestCase {
 
         XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "10 つ目")
     }
+
+    func testUndeliveredReasonIsNilWhenTheOpenedTimeIsUnknown() throws {
+        try writeDeliveryMarker(kind: .undelivered, content: "入力欄が空でない", date: Date(timeIntervalSince1970: 2_000))
+
+        XCTAssertNil(ReplyFiles.undeliveredReason(html: html, openedAt: ""), "開いた時刻が分からないタブでは、どの時刻のファイルも数えない")
+        XCTAssertFalse(ReplyFiles.isClosed(html: html, openedAt: ""))
+    }
 }
