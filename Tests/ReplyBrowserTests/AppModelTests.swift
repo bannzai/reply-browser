@@ -487,6 +487,7 @@ final class AppModelTests: XCTestCase {
 
         XCTAssertEqual(model.tabs.map(\.draft), ["書きかけ"], "開いた時刻の無いタブを、前の回の閉じた印で外さない")
         XCTAssertEqual(model.tabs.first?.openedAt, ReplyFiles.timestamp(clock.now))
+        XCTAssertEqual(model.closedTabs, [], "閉じたタブの一覧を持たない版が保存した状態も読む")
     }
 
     func testSavedStateCarriesWhatOtherScreensReadToListTheOpenPages() throws {
@@ -525,5 +526,197 @@ final class AppModelTests: XCTestCase {
         try ReplyFiles.writeReply("外の画面から送った返信", for: page)
         model.syncWithFiles()
         XCTAssertEqual(changes, 1)
+    }
+
+    /// ページを作る側が書く形で、page に kind の印 (`question.<kind>-<時刻>.txt`) を content の中身で書く。
+    // delivered の印と理由の無い undelivered は中身が空のため、空を既定にする。
+    private func writeDeliveryMarker(kind: ReplyFiles.Kind, page: URL, content: String = "", date: Date) throws {
+        try Data(content.utf8).write(
+            to: page.deletingLastPathComponent().appendingPathComponent("question.\(kind.rawValue)-\(ReplyFiles.timestamp(date)).txt")
+        )
+    }
+
+    func testAClosedTabIsShownAsUndeliveredUntilDeliveredIsWritten() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        model.open(page)
+        let id = try XCTUnwrap(model.selection)
+        clock.now.addTimeInterval(1)
+        model.close(id)
+        model.syncWithFiles()
+        XCTAssertEqual(model.closedTabs.map(\.id), [id])
+        XCTAssertEqual(model.undeliveredReasons, [:], "届いていないと書かれるまでは出さない")
+
+        try writeDeliveryMarker(kind: .undelivered, page: page, content: "入力欄が空でない (input_not_empty)", date: clock.now.addingTimeInterval(1))
+        model.syncWithFiles()
+        XCTAssertEqual(model.undeliveredReasons, [id: "入力欄が空でない (input_not_empty)"])
+
+        let restarted = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        restarted.syncWithFiles()
+        XCTAssertEqual(restarted.undeliveredReasons, [id: "入力欄が空でない (input_not_empty)"], "アプリを起動し直しても出し続ける")
+        let restartedAgain = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        restartedAgain.syncWithFiles()
+        XCTAssertEqual(restartedAgain.undeliveredReasons, [id: "入力欄が空でない (input_not_empty)"], "操作を挟まずにもう一度起動し直しても出し続ける")
+
+        try writeDeliveryMarker(kind: .delivered, page: page, date: clock.now.addingTimeInterval(2))
+        model.syncWithFiles()
+        XCTAssertEqual(model.undeliveredReasons, [:])
+        XCTAssertEqual(model.closedTabs, [], "届いたページは見るのをやめる")
+        XCTAssertEqual(AppModel(stateDirectory: stateDirectory).closedTabs, [], "見るのをやめたことを保存する")
+    }
+
+    func testATabClosedOutsideTheAppIsAlsoWatchedForDelivery() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        model.open(page)
+        let id = try XCTUnwrap(model.selection)
+        try ReplyFiles.writeClosedMarker(for: page, now: clock.now.addingTimeInterval(1))
+        try writeDeliveryMarker(kind: .undelivered, page: page, content: "確認の画面が出ている", date: clock.now.addingTimeInterval(2))
+
+        model.syncWithFiles()
+
+        XCTAssertEqual(model.tabs, [])
+        XCTAssertEqual(model.undeliveredReasons, [id: "確認の画面が出ている"])
+    }
+
+    func testUndeliveredStaysAfterTheWatchLimitUntilDismissed() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        model.open(page)
+        let id = try XCTUnwrap(model.selection)
+        clock.now.addTimeInterval(1)
+        model.close(id)
+        try writeDeliveryMarker(kind: .undelivered, page: page, content: "入力欄が空でない", date: clock.now.addingTimeInterval(1))
+        clock.now.addTimeInterval(AppModel.deliveryWatchLimit + 60)
+
+        model.syncWithFiles()
+        XCTAssertEqual(model.undeliveredReasons, [id: "入力欄が空でない"], "見張りが諦めて届かないままのページは、上限を過ぎても出し続ける")
+
+        model.dismissUndelivered(tabID: id)
+        XCTAssertEqual(model.undeliveredReasons, [:])
+        XCTAssertEqual(model.closedTabs, [])
+        let restarted = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        restarted.syncWithFiles()
+        XCTAssertEqual(restarted.undeliveredReasons, [:], "消したことを保存する")
+    }
+
+    func testAClosedTabWithoutAnyDeliveryMarkerIsDroppedAfterTheWatchLimit() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        model.open(try makePage("a"))
+        clock.now.addTimeInterval(1)
+        model.close(try XCTUnwrap(model.selection))
+
+        clock.now.addTimeInterval(AppModel.deliveryWatchLimit)
+        model.syncWithFiles()
+        XCTAssertEqual(model.closedTabs.count, 1, "閉じてからちょうど上限の時は、まだ見続ける")
+
+        clock.now.addTimeInterval(1)
+        model.syncWithFiles()
+        XCTAssertEqual(model.closedTabs, [], "届け先の見張りが無いページを見続けない")
+    }
+
+    func testAClosedTabWhosePageIsGoneIsDropped() throws {
+        let model = makeModel()
+        let page = try makePage("a")
+        model.open(page)
+        model.close(try XCTUnwrap(model.selection))
+        try writeDeliveryMarker(kind: .undelivered, page: page, content: "入力欄が空でない", date: Date().addingTimeInterval(1))
+        try FileManager.default.removeItem(at: page)
+
+        model.syncWithFiles()
+
+        XCTAssertEqual(model.closedTabs, [])
+        XCTAssertEqual(model.undeliveredReasons, [:])
+    }
+
+    func testClosingTheSamePageAgainReplacesThePreviousClosedTab() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        model.open(page)
+        clock.now.addTimeInterval(1)
+        model.close(try XCTUnwrap(model.selection))
+        try writeDeliveryMarker(kind: .undelivered, page: page, content: "前の回", date: clock.now.addingTimeInterval(1))
+        clock.now.addTimeInterval(2)
+        model.open(page)
+        let reopened = try XCTUnwrap(model.selection)
+        clock.now.addTimeInterval(1)
+        model.close(reopened)
+
+        model.syncWithFiles()
+
+        XCTAssertEqual(model.closedTabs.map(\.id), [reopened])
+        XCTAssertEqual(model.undeliveredReasons, [:], "前の回の印は、開き直したタブでは数えない")
+    }
+
+    func testClosingTwoPagesKeepsBothInClosedOrderAndDismissingOneKeepsTheOther() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let pageA = try makePage("a")
+        let pageB = try makePage("b")
+        model.open(pageA)
+        let idA = try XCTUnwrap(model.selection)
+        model.open(pageB)
+        let idB = try XCTUnwrap(model.selection)
+        clock.now.addTimeInterval(1)
+        model.close(idA)
+        model.close(idB)
+        try writeDeliveryMarker(kind: .undelivered, page: pageA, content: "a の理由", date: clock.now.addingTimeInterval(1))
+        try writeDeliveryMarker(kind: .undelivered, page: pageB, content: "b の理由", date: clock.now.addingTimeInterval(1))
+
+        model.syncWithFiles()
+        XCTAssertEqual(model.closedTabs.map(\.id), [idA, idB])
+        XCTAssertEqual(model.undeliveredReasons, [idA: "a の理由", idB: "b の理由"])
+
+        model.dismissUndelivered(tabID: idA)
+        XCTAssertEqual(model.closedTabs.map(\.id), [idB])
+        XCTAssertEqual(model.undeliveredReasons, [idB: "b の理由"], "消したものだけを外す")
+    }
+
+    func testRestoringDropsClosedTabsWhosePageIsGone() throws {
+        let model = makeModel()
+        let page = try makePage("a")
+        model.open(page)
+        model.close(try XCTUnwrap(model.selection))
+        XCTAssertEqual(model.closedTabs.count, 1)
+        try FileManager.default.removeItem(at: page)
+
+        XCTAssertEqual(AppModel(stateDirectory: stateDirectory).closedTabs, [], "起動し直した時点で、HTML が消えた閉じたタブを戻さない")
+    }
+
+    func testReopeningAClosedPageRemovesItFromTheUndeliveredList() throws {
+        let clock = Clock()
+        let model = AppModel(stateDirectory: stateDirectory, now: { clock.now })
+        let page = try makePage("a")
+        model.open(page)
+        clock.now.addTimeInterval(1)
+        model.close(try XCTUnwrap(model.selection))
+        try writeDeliveryMarker(kind: .undelivered, page: page, content: "入力欄が空でない", date: clock.now.addingTimeInterval(1))
+        model.syncWithFiles()
+        XCTAssertEqual(model.undeliveredReasons.count, 1)
+
+        clock.now.addTimeInterval(2)
+        model.open(page)
+
+        XCTAssertEqual(model.closedTabs, [], "開いているページを、閉じた質問の一覧に出さない")
+        XCTAssertEqual(model.undeliveredReasons, [:])
+        XCTAssertEqual(AppModel(stateDirectory: stateDirectory, now: { clock.now }).closedTabs, [], "外したことを保存する")
+    }
+
+    func testAClosedTabDoesNotKeepTheDiscardedDraft() throws {
+        let model = makeModel()
+        model.open(try makePage("a"))
+        let id = try XCTUnwrap(model.selection)
+        model.setDraft("送らなかった下書き", for: id)
+        model.receiveCopiedText("コピーした文", for: id)
+        model.close(id)
+
+        XCTAssertEqual(model.closedTabs.map(\.draft), [""])
+        XCTAssertEqual(model.closedTabs.map(\.copiedText), [""])
+        XCTAssertEqual(AppModel(stateDirectory: stateDirectory).closedTabs.map(\.draft), [""], "送らなかった下書きを保存しない")
     }
 }

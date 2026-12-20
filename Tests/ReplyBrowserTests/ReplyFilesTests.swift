@@ -126,4 +126,120 @@ final class ReplyFilesTests: XCTestCase {
             ReplyFiles.files(.reply, for: html).map(\.lastPathComponent)
         )
     }
+
+    /// ページを作る側が書く形で、kind の印 (`question.<kind>-<時刻>.txt`) を content の中身で書く。
+    // delivered の印と理由の無い undelivered は中身が空のため、空を既定にする。
+    private func writeDeliveryMarker(kind: ReplyFiles.Kind, content: String = "", date: Date) throws {
+        try Data(content.utf8).write(
+            to: directory.appendingPathComponent("question.\(kind.rawValue)-\(ReplyFiles.timestamp(date)).txt"), options: .withoutOverwriting
+        )
+    }
+
+    func testUndeliveredReasonIsTheFirstLineOfTheUndeliveredMarkerWhenOnlyItExists() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        let openedAt = ReplyFiles.timestamp(opened)
+        XCTAssertNil(ReplyFiles.undeliveredReason(html: html, openedAt: openedAt), "印が無い")
+
+        try writeDeliveryMarker(kind: .undelivered, content: "入力欄が空でない (input_not_empty)\n2 行目は出さない\n", date: opened.addingTimeInterval(1))
+
+        XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: openedAt), "入力欄が空でない (input_not_empty)")
+    }
+
+    func testUndeliveredReasonIsNilWhenDeliveredIsWrittenAfterUndelivered() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        try writeDeliveryMarker(kind: .undelivered, content: "入力欄が空でない", date: opened.addingTimeInterval(1))
+        try writeDeliveryMarker(kind: .delivered, date: opened.addingTimeInterval(2))
+
+        XCTAssertNil(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)))
+    }
+
+    func testUndeliveredReasonIsTheLatestReasonWhenUndeliveredIsWrittenAfterDelivered() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        try writeDeliveryMarker(kind: .undelivered, content: "入力欄が空でない", date: opened.addingTimeInterval(1))
+        try writeDeliveryMarker(kind: .delivered, date: opened.addingTimeInterval(2))
+        try writeDeliveryMarker(kind: .undelivered, content: "確認の画面が出ている", date: opened.addingTimeInterval(3))
+
+        XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "確認の画面が出ている")
+    }
+
+    func testUndeliveredReasonTreatsDeliveredAtTheSameInstantAsDelivered() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        try writeDeliveryMarker(kind: .undelivered, content: "入力欄が空でない", date: opened.addingTimeInterval(1))
+        try writeDeliveryMarker(kind: .delivered, date: opened.addingTimeInterval(1))
+
+        XCTAssertNil(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)))
+    }
+
+    func testUndeliveredReasonReadsTheSecondMarkerAtTheSameInstant() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        let undeliveredDate = opened.addingTimeInterval(1)
+        try writeDeliveryMarker(kind: .undelivered, content: "1 つ目", date: undeliveredDate)
+        try Data("同じ時刻の 2 つ目".utf8).write(
+            to: directory.appendingPathComponent("question.undelivered-\(ReplyFiles.timestamp(undeliveredDate))-2.txt")
+        )
+
+        XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "同じ時刻の 2 つ目")
+    }
+
+    func testUndeliveredReasonIgnoresMarkersFromBeforeTheTabWasOpened() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        try writeDeliveryMarker(kind: .undelivered, content: "前の回", date: opened.addingTimeInterval(-1))
+
+        XCTAssertNil(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)))
+    }
+
+    func testUndeliveredReasonIgnoresMarkersOfAnotherPageInTheSameDirectory() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        try Data("別のページの理由".utf8).write(
+            to: directory.appendingPathComponent("question2.undelivered-\(ReplyFiles.timestamp(opened.addingTimeInterval(1))).txt")
+        )
+
+        XCTAssertNil(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)))
+    }
+
+    func testUndeliveredReasonIsEmptyWhenTheMarkerIsEmpty() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        try writeDeliveryMarker(kind: .undelivered, date: opened.addingTimeInterval(1))
+
+        XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "", "理由が無くても、届いていないとみなす")
+    }
+
+    func testUndeliveredReasonTrimsSpacesAroundTheFirstLine() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        try writeDeliveryMarker(kind: .undelivered, content: "  入力欄が空でない  \n", date: opened.addingTimeInterval(1))
+
+        XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "入力欄が空でない")
+    }
+
+    func testUndeliveredReasonIsEmptyWhenTheMarkerCannotBeReadAsUTF8() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        try Data([0xFF, 0xFE, 0xFD]).write(
+            to: directory.appendingPathComponent("question.undelivered-\(ReplyFiles.timestamp(opened.addingTimeInterval(1))).txt")
+        )
+
+        XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "", "読めなくても、届いていないとみなす")
+    }
+
+    func testUndeliveredReasonIsEmptyWhenTheFirstLineIsEmpty() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        try writeDeliveryMarker(kind: .undelivered, content: "\n2 行目", date: opened.addingTimeInterval(1))
+
+        XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "", "2 行目を理由にしない")
+    }
+
+    func testUndeliveredReasonComparesTheSequenceAtTheSameInstantAsANumber() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        let undeliveredAt = ReplyFiles.timestamp(opened.addingTimeInterval(1))
+        try Data("9 つ目".utf8).write(to: directory.appendingPathComponent("question.undelivered-\(undeliveredAt)-9.txt"))
+        try Data("10 つ目".utf8).write(to: directory.appendingPathComponent("question.undelivered-\(undeliveredAt)-10.txt"))
+
+        XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "10 つ目")
+    }
+
+    func testUndeliveredReasonIsNilWhenTheOpenedTimeIsUnknown() throws {
+        try writeDeliveryMarker(kind: .undelivered, content: "入力欄が空でない", date: Date(timeIntervalSince1970: 2_000))
+
+        XCTAssertNil(ReplyFiles.undeliveredReason(html: html, openedAt: ""), "開いた時刻が分からないタブでは、どの時刻のファイルも数えない")
+        XCTAssertFalse(ReplyFiles.isClosed(html: html, openedAt: ""))
+    }
 }
