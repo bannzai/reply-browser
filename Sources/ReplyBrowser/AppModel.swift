@@ -246,7 +246,7 @@ final class AppModel: ObservableObject {
     static let deliveryWatchLimit: TimeInterval = 2 * 60 * 60
 
     /// 閉じたタブ `id` を、返信が届いたかを見るのをやめて `closedTabs` から外す (owner が「届いていない」の表示を消す時)。
-    func dismissUndelivered(_ id: QuestionTab.ID) {
+    func dismissUndelivered(tabID id: QuestionTab.ID) {
         guard closedTabs.contains(where: { $0.id == id }) else { return }
         closedTabs.removeAll { $0.id == id }
         undeliveredReasons[id] = nil
@@ -262,8 +262,8 @@ final class AppModel: ObservableObject {
         let watching = closedTabs.filter { tab in
             guard FileManager.default.fileExists(atPath: tab.fileURL.path) else { return false }
             if reasons[tab.id] != nil { return true }
-            return ReplyFiles.latestTimestamp(.delivered, html: tab.fileURL, openedAt: tab.openedAt) == nil
-                && ReplyFiles.latestTimestamp(.closed, html: tab.fileURL, openedAt: tab.openedAt).map { $0 >= cutoff } == true
+            return ReplyFiles.latestTimestamp(kind: .delivered, html: tab.fileURL, openedAt: tab.openedAt) == nil
+                && ReplyFiles.latestTimestamp(kind: .closed, html: tab.fileURL, openedAt: tab.openedAt).map { $0 >= cutoff } == true
         }
         if watching != closedTabs {
             closedTabs = watching

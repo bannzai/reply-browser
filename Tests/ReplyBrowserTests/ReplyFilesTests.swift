@@ -200,4 +200,11 @@ final class ReplyFilesTests: XCTestCase {
 
         XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "", "理由が無くても、届いていないとみなす")
     }
+
+    func testUndeliveredReasonTrimsSpacesAroundTheFirstLine() throws {
+        let opened = Date(timeIntervalSince1970: 2_000)
+        try writeDeliveryMarker(kind: .undelivered, content: "  入力欄が空でない  \n", date: opened.addingTimeInterval(1))
+
+        XCTAssertEqual(ReplyFiles.undeliveredReason(html: html, openedAt: ReplyFiles.timestamp(opened)), "入力欄が空でない")
+    }
 }

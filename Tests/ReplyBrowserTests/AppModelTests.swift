@@ -591,7 +591,7 @@ final class AppModelTests: XCTestCase {
         model.syncWithFiles()
         XCTAssertEqual(model.undeliveredReasons, [id: "入力欄が空でない"], "見張りが諦めて届かないままのページは、上限を過ぎても出し続ける")
 
-        model.dismissUndelivered(id)
+        model.dismissUndelivered(tabID: id)
         XCTAssertEqual(model.undeliveredReasons, [:])
         XCTAssertEqual(model.closedTabs, [])
         let restarted = AppModel(stateDirectory: stateDirectory, now: { clock.now })
@@ -606,11 +606,11 @@ final class AppModelTests: XCTestCase {
         clock.now.addTimeInterval(1)
         model.close(try XCTUnwrap(model.selection))
 
-        clock.now.addTimeInterval(AppModel.deliveryWatchLimit - 1)
+        clock.now.addTimeInterval(AppModel.deliveryWatchLimit)
         model.syncWithFiles()
-        XCTAssertEqual(model.closedTabs.count, 1, "上限までは見続ける")
+        XCTAssertEqual(model.closedTabs.count, 1, "閉じてからちょうど上限の時は、まだ見続ける")
 
-        clock.now.addTimeInterval(2)
+        clock.now.addTimeInterval(1)
         model.syncWithFiles()
         XCTAssertEqual(model.closedTabs, [], "届け先の見張りが無いページを見続けない")
     }

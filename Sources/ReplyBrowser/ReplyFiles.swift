@@ -18,13 +18,16 @@ enum ReplyFiles {
         case delivered
     }
 
-    /// ファイル名に入れる時刻 (端末の時刻帯の `yyyyMMdd-HHmmss-SSS`)。名前の順が時刻の順になる。
+    /// ファイル名に入れる時刻の書式。数字の桁が固定で、名前の順が時刻の順になる。
+    private static let timestampFormat = "yyyyMMdd-HHmmss-SSS"
+
+    /// ファイル名に入れる時刻 (端末の時刻帯の `timestampFormat`)。名前の順が時刻の順になる。
     static func timestamp(_ date: Date, timeZone: TimeZone = .current) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        formatter.dateFormat = timestampFormat
         return formatter.string(from: date)
     }
 
@@ -58,7 +61,7 @@ enum ReplyFiles {
     /// (名前が `<このページの名前>.<種類>-` で始まる別のページに付いたファイルを、このページのものとして数えないため)。
     static func files(_ kind: Kind, for html: URL) -> [URL] {
         let directory = html.deletingLastPathComponent()
-        let prefix = namePrefix(kind, html: html)
+        let prefix = namePrefix(kind: kind, html: html)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         return names
             .filter {
@@ -75,15 +78,15 @@ enum ReplyFiles {
     /// 閉じた印の名前の時刻の部分を文字列として比べる (`timestamp` の形は、文字列の順が時刻の順になる)。
     /// 同じ時刻の 2 つ目からの印に付く連番は比べない。
     static func isClosed(html: URL, openedAt: String) -> Bool {
-        latestTimestamp(.closed, html: html, openedAt: openedAt) != nil
+        latestTimestamp(kind: .closed, html: html, openedAt: openedAt) != nil
     }
 
     /// ページに付いた kind のファイルのうち、名前の時刻が `timestamp` の形の時刻 `openedAt` より後のファイルの、いちばん新しい時刻
     /// (`timestamp` の形。同じ時刻の 2 つ目からの連番は含めない)。無ければ nil。
     ///
     /// 名前の時刻の部分を文字列として比べる (`timestamp` の形は、文字列の順が時刻の順になる)。
-    static func latestTimestamp(_ kind: Kind, html: URL, openedAt: String) -> String? {
-        latestFile(kind, html: html, openedAt: openedAt).map { String(time(of: $0, kind: kind, html: html).prefix(timestampLength)) }
+    static func latestTimestamp(kind: Kind, html: URL, openedAt: String) -> String? {
+        latestFile(kind: kind, html: html, openedAt: openedAt).map { String(time(file: $0, kind: kind, html: html).prefix(timestampFormat.count)) }
     }
 
     /// `openedAt` (`timestamp` の形) より後に、ページを作る側が「返信を agent に届けられない」と書いていて、まだ届いていないなら、
@@ -92,9 +95,9 @@ enum ReplyFiles {
     /// いちばん新しい `undelivered` の時刻が、いちばん新しい `delivered` の時刻より後にある時に、届いていないとみなす
     /// (README「ファイルの決まり」)。2 つが同じ時刻の時は、どちらが後か分からないため、届いたものとして扱う。
     static func undeliveredReason(html: URL, openedAt: String) -> String? {
-        guard let undelivered = latestFile(.undelivered, html: html, openedAt: openedAt),
-              let undeliveredAt = latestTimestamp(.undelivered, html: html, openedAt: openedAt) else { return nil }
-        if let deliveredAt = latestTimestamp(.delivered, html: html, openedAt: openedAt), deliveredAt >= undeliveredAt {
+        guard let undelivered = latestFile(kind: .undelivered, html: html, openedAt: openedAt),
+              let undeliveredAt = latestTimestamp(kind: .undelivered, html: html, openedAt: openedAt) else { return nil }
+        if let deliveredAt = latestTimestamp(kind: .delivered, html: html, openedAt: openedAt), deliveredAt >= undeliveredAt {
             return nil
         }
         return (try? String(contentsOf: undelivered, encoding: .utf8))?
@@ -103,26 +106,23 @@ enum ReplyFiles {
             .map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
     }
 
-    /// `timestamp` の形の文字数。
-    private static let timestampLength = "yyyyMMdd-HHmmss-SSS".count
-
     /// ページに付いた kind のファイルのうち、名前の時刻が `openedAt` より後で、いちばん新しいもの。無ければ nil。
     ///
     /// `files` の名前の順ではなく、拡張子を除いた名前の時刻の部分で比べる (同じ時刻の 2 つ目に付く連番 `-2` は、
     /// 拡張子 `.txt` を残した名前の順では、連番の無い 1 つ目より前に並ぶため)。
-    private static func latestFile(_ kind: Kind, html: URL, openedAt: String) -> URL? {
+    private static func latestFile(kind: Kind, html: URL, openedAt: String) -> URL? {
         files(kind, for: html)
-            .filter { time(of: $0, kind: kind, html: html).prefix(openedAt.count) > openedAt }
-            .max { time(of: $0, kind: kind, html: html) < time(of: $1, kind: kind, html: html) }
+            .filter { time(file: $0, kind: kind, html: html).prefix(openedAt.count) > openedAt }
+            .max { time(file: $0, kind: kind, html: html) < time(file: $1, kind: kind, html: html) }
     }
 
     /// kind のファイル `file` の名前の、時刻の部分 (`timestamp` の形と、同じ時刻の 2 つ目からの連番)。
-    private static func time(of file: URL, kind: Kind, html: URL) -> Substring {
-        file.deletingPathExtension().lastPathComponent.dropFirst(namePrefix(kind, html: html).count)
+    private static func time(file: URL, kind: Kind, html: URL) -> Substring {
+        file.deletingPathExtension().lastPathComponent.dropFirst(namePrefix(kind: kind, html: html).count)
     }
 
     /// ページ html に付いた kind のファイルの名前の、時刻より前の部分 (`<HTML の拡張子を除いた名前>.<種類>-`)。
-    private static func namePrefix(_ kind: Kind, html: URL) -> String {
+    private static func namePrefix(kind: Kind, html: URL) -> String {
         "\(stem(html)).\(kind.rawValue)-"
     }
 

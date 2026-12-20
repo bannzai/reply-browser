@@ -4,9 +4,9 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
 
-    /// アプリの外で書かれた返信と閉じた印を見に行く間隔 (秒)。
+    /// アプリの外で書かれた返信と閉じた印と、返信を届けたかを示すファイルを見に行く間隔 (秒)。
     // 質問した側が閉じた印を見に行く既定の間隔 (bannzai/castle の owner-question の OWNER_QUESTION_POLL_SECONDS の既定 2 秒) に合わせる。
-    // 読むのは開いているタブのディレクトリの一覧だけ。
+    // 読むのは開いているタブと、届いたかを見ている閉じたタブのディレクトリの一覧と、いちばん新しい undelivered のファイルの中身だけ。
     static let fileSyncInterval: TimeInterval = 2
 
     var body: some View {
@@ -149,7 +149,7 @@ private struct UndeliveredList: View {
                 ForEach(model.closedTabs) { tab in
                     if let reason = model.undeliveredReasons[tab.id] {
                         UndeliveredRow(tab: tab, reason: reason) {
-                            model.dismissUndelivered(tab.id)
+                            model.dismissUndelivered(tabID: tab.id)
                         }
                     }
                 }
