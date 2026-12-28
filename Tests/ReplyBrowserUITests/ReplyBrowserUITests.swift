@@ -292,7 +292,11 @@ final class ReplyBrowserUITests: XCTestCase {
 
     /// 返信を受け取らないと表したページでは、返信欄と送信のボタンが無く、送信のキーも効かず、閉じると閉じた印だけが書かれる。
     func testAPageNotAcceptingRepliesCannotBeSentAndClosingWritesOnlyAMarker() throws {
-        let page = try makePage(title: "Daily report", head: #"<meta name="reply-browser-reply" content="none">"#)
+        let page = try makePage(
+            title: "Daily report",
+            extra: "<script>navigator.clipboard.writeText('copied while loading')</script>",
+            head: #"<meta name="reply-browser-reply" content="none">"#
+        )
         let app = launch(opening: page)
         let directory = page.deletingLastPathComponent()
 
@@ -313,6 +317,52 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["質問はありません"].waitForExistence(timeout: 10))
         XCTAssertEqual(files(in: directory, containing: ".reply-").count, 0)
         XCTAssertEqual(files(in: directory, containing: ".closed-").count, 1)
+    }
+
+    /// 書きかけの返信があるページが、返信を受け取らないページに変わった時は、閉じる前の確認に「送信して閉じる」が出ず、閉じると閉じた印だけが書かれる。
+    func testClosingAPageThatStoppedAcceptingRepliesWithADraftOffersNoSending() throws {
+        let page = try makePage(title: "Became a report")
+        let app = launch(opening: page)
+        let directory = page.deletingLastPathComponent()
+        let editor = app.textViews[AccessibilityID.replyEditor]
+        XCTAssertTrue(editor.waitForExistence(timeout: 20))
+        editor.click()
+        editor.typeText("draft before the change")
+        app.terminate()
+        try String(contentsOf: page, encoding: .utf8)
+            .replacingOccurrences(of: "</head>", with: #"<meta name="reply-browser-reply" content="none"></head>"#)
+            .write(to: page, atomically: true, encoding: .utf8)
+
+        let relaunched = launch(opening: page)
+        XCTAssertTrue(relaunched.staticTexts[AccessibilityID.replyNotAccepted].waitForExistence(timeout: 20))
+        relaunched.buttons[AccessibilityID.closeTabButton].click()
+
+        let discard = relaunched.buttons["送信せずに閉じる"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 10), "書きかけがあるので、閉じる前に確認する")
+        XCTAssertFalse(relaunched.buttons["送信して閉じる"].exists)
+        XCTAssertTrue(relaunched.staticTexts["このページは返信を受け取らないため 返信欄に書いた文は送信できません"].exists)
+        saveScreenshot(relaunched, name: "close-confirmation-reply-not-accepted")
+        discard.click()
+
+        XCTAssertTrue(relaunched.staticTexts["質問はありません"].waitForExistence(timeout: 10))
+        XCTAssertEqual(files(in: directory, containing: ".reply-").count, 0)
+        XCTAssertEqual(files(in: directory, containing: ".closed-").count, 1)
+    }
+
+    /// 質問のページの中のリンクで、返信を受け取らない別のページへ移っても、質問への返信は書ける。
+    func testFollowingALinkToAPageNotAcceptingRepliesKeepsTheReplyField() throws {
+        let page = try makePage(title: "Question with a report", extra: #"<a href="report.html">open report</a>"#)
+        try Data(#"<!doctype html><html><head><title>Linked report</title><meta name="reply-browser-reply" content="none"></head><body>report</body></html>"#.utf8)
+            .write(to: page.deletingLastPathComponent().appendingPathComponent("report.html"))
+        let app = launch(opening: page)
+        let link = app.webViews.links["open report"]
+        XCTAssertTrue(link.waitForExistence(timeout: 20))
+
+        link.click()
+
+        XCTAssertTrue(app.outlines.staticTexts["Linked report"].waitForExistence(timeout: 20))
+        XCTAssertFalse(app.staticTexts[AccessibilityID.replyNotAccepted].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.textViews[AccessibilityID.replyEditor].exists)
     }
 
     /// `reply-browser-reply` の値が `none` でないページと、名前が似ているだけの meta のページでは、今までどおり返信欄が出る。

@@ -12,24 +12,6 @@ struct WebPage: NSViewRepresentable {
     /// ページから受け取るメッセージの名前 (`window.webkit.messageHandlers.<名前>`)。
     static let messageName = "replyBrowser"
 
-    /// ページがクリップボードへ文を書く呼び出し (`navigator.clipboard.writeText`) を、アプリへの通知に置き換えるスクリプト。
-    ///
-    /// html-plan の「Copy response」のように、答えをクリップボードへ書くページの答えを返信欄へ入れるために使う。
-    /// `file://` のページは WKWebView では安全なコンテキストでなく `navigator.clipboard` が無いことがあるため、
-    /// 無い時は代わりのオブジェクトを置く (出典: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API の
-    /// 「Secure context」)。アプリは受けた文を OS のクリップボードにも書くため、ページの外へ貼ることもできる。
-    static let clipboardHook = """
-    (() => {
-      const post = (text) => window.webkit.messageHandlers.\(messageName).postMessage(String(text));
-      const writeText = (text) => { post(text); return Promise.resolve(); };
-      if (navigator.clipboard) {
-        navigator.clipboard.writeText = writeText;
-      } else {
-        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-      }
-    })();
-    """
-
     /// ページが返信を受け取るかを知らせるメッセージの名前。中身は、受け取るなら true の真偽値。
     static let replyAcceptedMessageName = "replyBrowserReplyAccepted"
 
@@ -39,6 +21,28 @@ struct WebPage: NSViewRepresentable {
     window.webkit.messageHandlers.\(replyAcceptedMessageName).postMessage(
       document.querySelector('meta[name="reply-browser-reply"][content="none"]') === null
     );
+    """
+
+    /// ページがクリップボードへ文を書く呼び出し (`navigator.clipboard.writeText`) を、アプリへの通知に置き換えるスクリプト。
+    ///
+    /// html-plan の「Copy response」のように、答えをクリップボードへ書くページの答えを返信欄へ入れるために使う。
+    /// `file://` のページは WKWebView では安全なコンテキストでなく `navigator.clipboard` が無いことがあるため、
+    /// 無い時は代わりのオブジェクトを置く (出典: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API の
+    /// 「Secure context」)。アプリは受けた文を OS のクリップボードにも書くため、ページの外へ貼ることもできる。
+    /// ページの読み込み中に書かれた文は `replyAcceptedReporter` の知らせより先に届くため、文を渡す前に毎回知らせる。
+    static let clipboardHook = """
+    (() => {
+      const post = (text) => {
+        \(replyAcceptedReporter)
+        window.webkit.messageHandlers.\(messageName).postMessage(String(text));
+      };
+      const writeText = (text) => { post(text); return Promise.resolve(); };
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText = writeText;
+      } else {
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      }
+    })();
     """
 
     func makeCoordinator() -> Coordinator {
@@ -90,7 +94,10 @@ struct WebPage: NSViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             if message.name == WebPage.replyAcceptedMessageName {
-                guard let accepted = message.body as? Bool else { return }
+                // タブの中のリンクで開いた別のページや埋め込みのページの知らせで、返信の書き先のページの値を変えないため。
+                guard message.frameInfo.isMainFrame,
+                      message.frameInfo.request.url?.standardizedFileURL.path == model.tabs.first(where: { $0.id == tabID })?.fileURL.path,
+                      let accepted = message.body as? Bool else { return }
                 model.setReplyAccepted(accepted: accepted, tabID: tabID)
                 return
             }
