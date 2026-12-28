@@ -29,14 +29,22 @@ struct WebPage: NSViewRepresentable {
     /// `file://` のページは WKWebView では安全なコンテキストでなく `navigator.clipboard` が無いことがあるため、
     /// 無い時は代わりのオブジェクトを置く (出典: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API の
     /// 「Secure context」)。アプリは受けた文を OS のクリップボードにも書くため、ページの外へ貼ることもできる。
-    /// ページの読み込み中に書かれた文は `replyAcceptedReporter` の知らせより先に届くため、文を渡す前に毎回知らせる。
+    /// ページの解析中は `replyAcceptedReporter` が見る meta がまだ無いことがあるため、その間に書かれた文は解析が終わってから、
+    /// 返信を受け取るかの知らせに続けて渡す。
     static let clipboardHook = """
     (() => {
       const post = (text) => {
         \(replyAcceptedReporter)
         window.webkit.messageHandlers.\(messageName).postMessage(String(text));
       };
-      const writeText = (text) => { post(text); return Promise.resolve(); };
+      const writeText = (text) => {
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', () => post(text), { once: true });
+        } else {
+          post(text);
+        }
+        return Promise.resolve();
+      };
       if (navigator.clipboard) {
         navigator.clipboard.writeText = writeText;
       } else {

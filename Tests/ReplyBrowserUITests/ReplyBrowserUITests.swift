@@ -294,8 +294,7 @@ final class ReplyBrowserUITests: XCTestCase {
     func testAPageNotAcceptingRepliesCannotBeSentAndClosingWritesOnlyAMarker() throws {
         let page = try makePage(
             title: "Daily report",
-            extra: "<script>navigator.clipboard.writeText('copied while loading')</script>",
-            head: #"<meta name="reply-browser-reply" content="none">"#
+            head: #"<script>navigator.clipboard.writeText('copied while loading')</script><meta name="reply-browser-reply" content="none">"#
         )
         let app = launch(opening: page)
         let directory = page.deletingLastPathComponent()
