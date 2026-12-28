@@ -250,7 +250,7 @@ final class ReplyBrowserUITests: XCTestCase {
         )
     }
 
-    func testCommandReturnSendsTheReplyWhileTheReplyFieldHasFocus() throws {
+    func testCommandReturnSendsTheReplyAndClosesTheTabWhileTheReplyFieldHasFocus() throws {
         let page = try makePage(title: "Typed answer")
         let app = launch(opening: page)
         let directory = page.deletingLastPathComponent()
@@ -261,12 +261,34 @@ final class ReplyBrowserUITests: XCTestCase {
         editor.typeText("typed reply")
         app.typeKey(.return, modifierFlags: .command)
 
-        waitForReplies(count: 1, directory: directory)
-        XCTAssertEqual(try String(contentsOf: try XCTUnwrap(files(in: directory, containing: ".reply-").first), encoding: .utf8), "typed reply")
-        XCTAssertEqual(files(in: directory, containing: ".closed-").count, 0, "⌘↩ は送信だけで、タブを閉じない")
+        XCTAssertTrue(app.staticTexts["質問はありません"].waitForExistence(timeout: 10), "⌘↩ でタブが一覧から消える")
+        let replies = files(in: directory, containing: ".reply-")
+        XCTAssertEqual(replies.count, 1)
+        XCTAssertEqual(try String(contentsOf: try XCTUnwrap(replies.first), encoding: .utf8), "typed reply")
+        XCTAssertEqual(files(in: directory, containing: ".closed-").count, 1)
     }
 
-    func testCommandReturnSendsTheReplyWhileThePageHasFocus() throws {
+    /// 返信欄が空の時の ⌘↩ は何もしない。後から押した ⇧⌘↩ の送信が終わるまで待つことで、⌘↩ の処理が済んだ後の状態を見る。
+    func testCommandReturnWithAnEmptyReplyDoesNothingAndShiftCommandReturnSendsWithoutClosing() throws {
+        let page = try makePage(title: "Not answered yet")
+        let app = launch(opening: page)
+        let directory = page.deletingLastPathComponent()
+
+        let editor = app.textViews[AccessibilityID.replyEditor]
+        XCTAssertTrue(editor.waitForExistence(timeout: 20))
+        editor.click()
+        app.typeKey(.return, modifierFlags: .command)
+        editor.typeText("sent and kept open")
+        XCTAssertEqual(files(in: directory, containing: ".reply-").count, 0, "空の返信欄の ⌘↩ は返信を書かない")
+        app.typeKey(.return, modifierFlags: [.command, .shift])
+
+        waitForReplies(count: 1, directory: directory)
+        XCTAssertEqual(try String(contentsOf: try XCTUnwrap(files(in: directory, containing: ".reply-").first), encoding: .utf8), "sent and kept open")
+        XCTAssertTrue(app.outlines.staticTexts["Not answered yet"].exists, "空の返信欄の ⌘↩ でも、⇧⌘↩ でも、タブは閉じない")
+        XCTAssertEqual(files(in: directory, containing: ".closed-").count, 0)
+    }
+
+    func testCommandReturnSendsTheReplyAndClosesTheTabWhileThePageHasFocus() throws {
         let page = try makePage(title: "Answer picked in the page")
         let app = launch(opening: page)
         let directory = page.deletingLastPathComponent()
@@ -274,8 +296,11 @@ final class ReplyBrowserUITests: XCTestCase {
         focusPageByCopyingTheAnswer(app: app)
         app.typeKey(.return, modifierFlags: .command)
 
-        waitForReplies(count: 1, directory: directory)
-        XCTAssertEqual(try String(contentsOf: try XCTUnwrap(files(in: directory, containing: ".reply-").first), encoding: .utf8), "answer from page")
+        XCTAssertTrue(app.staticTexts["質問はありません"].waitForExistence(timeout: 10), "⌘↩ でタブが一覧から消える")
+        let replies = files(in: directory, containing: ".reply-")
+        XCTAssertEqual(replies.count, 1)
+        XCTAssertEqual(try String(contentsOf: try XCTUnwrap(replies.first), encoding: .utf8), "answer from page")
+        XCTAssertEqual(files(in: directory, containing: ".closed-").count, 1)
     }
 
     /// 選んでいるタブを、返信欄に出ている書きかけの返信で見分ける (返信欄は選んでいるタブのものだけが出る)。

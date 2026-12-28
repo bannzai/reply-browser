@@ -174,11 +174,11 @@ private struct ReplyPane: View {
                     .accessibilityIdentifier(AccessibilityID.closeTabButton)
                 Spacer()
                 Button("送信") { model.send(tab.id) }
-                    .keyboardShortcut(.return, modifiers: [.command])
+                    .keyboardShortcut(.return, modifiers: [.command, .shift])
                     .disabled(isDraftEmpty)
                     .accessibilityIdentifier(AccessibilityID.sendButton)
                 Button("送信して閉じる") { model.sendAndClose(tab.id) }
-                    .keyboardShortcut(.return, modifiers: [.command, .shift])
+                    .keyboardShortcut(.return, modifiers: [.command])
                     .buttonStyle(.borderedProminent)
                     .disabled(isDraftEmpty)
                     .accessibilityIdentifier(AccessibilityID.sendAndCloseButton)
