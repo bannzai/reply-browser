@@ -336,7 +336,7 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertTrue(relaunched.staticTexts[AccessibilityID.replyNotAccepted].waitForExistence(timeout: 20))
         relaunched.buttons[AccessibilityID.closeTabButton].click()
 
-        let discard = relaunched.buttons["送信せずに閉じる"]
+        let discard = relaunched.sheets.buttons["送信せずに閉じる"]
         XCTAssertTrue(discard.waitForExistence(timeout: 10), "書きかけがあるので、閉じる前に確認する")
         XCTAssertFalse(relaunched.buttons["送信して閉じる"].exists)
         XCTAssertTrue(relaunched.staticTexts["このページは返信を受け取らないため 返信欄に書いた文は送信できません"].exists)
