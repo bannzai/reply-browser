@@ -30,21 +30,17 @@ struct WebPage: NSViewRepresentable {
     /// 無い時は代わりのオブジェクトを置く (出典: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API の
     /// 「Secure context」)。アプリは受けた文を OS のクリップボードにも書くため、ページの外へ貼ることもできる。
     /// ページの解析中は `replyAcceptedReporter` が見る meta がまだ無いことがあるため、その間に書かれた文は解析が終わってから、
-    /// 返信を受け取るかの知らせに続けて渡す。
+    /// 返信を受け取るかの知らせに続けて、書かれた順に渡す。`writeText` の Promise は渡した後に解決する。
     static let clipboardHook = """
     (() => {
+      const parsed = document.readyState === 'loading'
+        ? new Promise((resolve) => document.addEventListener('DOMContentLoaded', resolve, { once: true }))
+        : Promise.resolve();
       const post = (text) => {
         \(replyAcceptedReporter)
         window.webkit.messageHandlers.\(messageName).postMessage(String(text));
       };
-      const writeText = (text) => {
-        if (document.readyState === 'loading') {
-          document.addEventListener('DOMContentLoaded', () => post(text), { once: true });
-        } else {
-          post(text);
-        }
-        return Promise.resolve();
-      };
+      const writeText = (text) => parsed.then(() => post(text));
       if (navigator.clipboard) {
         navigator.clipboard.writeText = writeText;
       } else {
@@ -77,8 +73,23 @@ struct WebPage: NSViewRepresentable {
     func updateNSView(_ webView: WKWebView, context: Context) {
         if context.coordinator.reloadCount != reloadCount {
             context.coordinator.reloadCount = reloadCount
-            webView.reload()
+            Self.reopen(tab.fileURL, in: webView)
         }
+    }
+
+    /// 質問のページを読み直す。ページの中のリンクで別のページへ移っていた時は、質問のページへ戻る。
+    static func reopen(_ fileURL: URL, in webView: WKWebView) {
+        if isPage(webView.url, at: fileURL) {
+            webView.reload()
+        } else {
+            webView.loadFileURL(fileURL, allowingReadAccessTo: fileURL.deletingLastPathComponent())
+        }
+    }
+
+    /// 表示しているページの URL が、質問のページのファイル (`QuestionTab.fileURL`) を指すか。`#` より後の違いは見ない。タブが閉じていて `fileURL` が無い時は false。
+    static func isPage(_ url: URL?, at fileURL: URL?) -> Bool {
+        guard let url, url.isFileURL else { return false }
+        return url.standardizedFileURL.path == fileURL?.path
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
@@ -104,7 +115,7 @@ struct WebPage: NSViewRepresentable {
             if message.name == WebPage.replyAcceptedMessageName {
                 // タブの中のリンクで開いた別のページや埋め込みのページの知らせで、返信の書き先のページの値を変えないため。
                 guard message.frameInfo.isMainFrame,
-                      message.frameInfo.request.url?.standardizedFileURL.path == model.tabs.first(where: { $0.id == tabID })?.fileURL.path,
+                      WebPage.isPage(message.frameInfo.request.url, at: model.tabs.first(where: { $0.id == tabID })?.fileURL),
                       let accepted = message.body as? Bool else { return }
                 model.setReplyAccepted(accepted: accepted, tabID: tabID)
                 return
