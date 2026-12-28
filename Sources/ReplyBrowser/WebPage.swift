@@ -15,7 +15,7 @@ struct WebPage: NSViewRepresentable {
     /// ページが返信を受け取るかを知らせるメッセージの名前。中身は、受け取るなら true の真偽値。
     static let replyAcceptedMessageName = "replyBrowserReplyAccepted"
 
-    /// ページを読み込むたびに、返信を受け取るかをアプリへ知らせるスクリプト。
+    /// 返信を受け取るかをアプリへ知らせる文。`pageHook` に埋め込む。
     /// `<meta name="reply-browser-reply" content="none">` があるページだけを、返信を受け取らないページとして扱う (README「ページを作る側へ」)。
     static let replyAcceptedReporter = """
     window.webkit.messageHandlers.\(replyAcceptedMessageName).postMessage(
@@ -23,26 +23,32 @@ struct WebPage: NSViewRepresentable {
     );
     """
 
-    /// ページがクリップボードへ文を書く呼び出し (`navigator.clipboard.writeText`) を、アプリへの通知に置き換えるスクリプト。
+    /// ページを読み込むたびに、返信を受け取るかをアプリへ知らせ、ページがクリップボードへ文を書く呼び出し
+    /// (`navigator.clipboard.writeText`) をアプリへの通知に置き換えるスクリプト。
     ///
     /// html-plan の「Copy response」のように、答えをクリップボードへ書くページの答えを返信欄へ入れるために使う。
     /// `file://` のページは WKWebView では安全なコンテキストでなく `navigator.clipboard` が無いことがあるため、
     /// 無い時は代わりのオブジェクトを置く (出典: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API の
     /// 「Secure context」)。アプリは受けた文を OS のクリップボードにも書くため、ページの外へ貼ることもできる。
-    /// ページの解析中は `replyAcceptedReporter` が見る meta がまだ無いことがあるため、その間に書かれた文は解析が終わってから、
-    /// 返信を受け取るかの知らせに続けて、書かれた順に渡す。`writeText` の Promise は渡した後に解決する。
+    /// ページの解析中は `replyAcceptedReporter` が見る meta がまだ無いことがあるため、返信を受け取るかは解析が終わってから知らせ、
+    /// 解析中に書かれた文はその知らせに続けて、書かれた順に渡す。`writeText` の Promise は渡した後に解決する。
+    /// 「戻る」で残っていたページが出る時はスクリプトが動き直さないため、`pageshow` でも知らせる
+    /// (出典: https://developer.mozilla.org/en-US/docs/Web/API/Window/pageshow_event )。
     /// `DOMContentLoaded` は `defer` のスクリプトの読み込みも待つため、解析の終わりは `readystatechange` で受ける
     /// (出典: https://html.spec.whatwg.org/multipage/parsing.html#the-end )。
-    static let clipboardHook = """
+    static let pageHook = """
     (() => {
       const parsed = document.readyState === 'loading'
         ? new Promise((resolve) => document.addEventListener('readystatechange', resolve, { once: true }))
         : Promise.resolve();
-      const post = (text) => {
+      const report = () => {
         \(replyAcceptedReporter)
-        window.webkit.messageHandlers.\(messageName).postMessage(String(text));
       };
-      const writeText = (text) => parsed.then(() => post(text));
+      parsed.then(report);
+      window.addEventListener('pageshow', report);
+      const writeText = (text) => parsed.then(() => {
+        window.webkit.messageHandlers.\(messageName).postMessage(String(text));
+      });
       if (navigator.clipboard) {
         navigator.clipboard.writeText = writeText;
       } else {
@@ -56,32 +62,34 @@ struct WebPage: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.userContentController.addUserScript(
-            WKUserScript(source: Self.clipboardHook, injectionTime: .atDocumentStart, forMainFrameOnly: false)
-        )
-        configuration.userContentController.add(context.coordinator, name: Self.messageName)
-        configuration.userContentController.addUserScript(
-            WKUserScript(source: Self.replyAcceptedReporter, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
-        )
-        configuration.userContentController.add(context.coordinator, name: Self.replyAcceptedMessageName)
-        let webView = WKWebView(frame: .zero, configuration: configuration)
-        webView.navigationDelegate = context.coordinator
-        context.coordinator.observeTitle(of: webView)
+        let webView = Self.makeWebView(configuration: WKWebViewConfiguration(), coordinator: context.coordinator)
         webView.loadFileURL(tab.fileURL, allowingReadAccessTo: tab.fileURL.deletingLastPathComponent())
+        return webView
+    }
+
+    /// `pageHook` の知らせと画面の移動を coordinator へ渡す WKWebView を作る。ページはまだ読み込まない。configuration には、スクリプトと知らせの受け手を足す。
+    static func makeWebView(configuration: WKWebViewConfiguration, coordinator: Coordinator) -> WKWebView {
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: pageHook, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
+        configuration.userContentController.add(coordinator, name: messageName)
+        configuration.userContentController.add(coordinator, name: replyAcceptedMessageName)
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = coordinator
+        coordinator.observeTitle(of: webView)
         return webView
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         if context.coordinator.reloadCount != reloadCount {
             context.coordinator.reloadCount = reloadCount
-            Self.reopen(tab.fileURL, in: webView)
+            Self.reopen(fileURL: tab.fileURL, webView: webView)
         }
     }
 
     /// 質問のページを読み直す。ページの中のリンクで別のページへ移っていた時は、質問のページへ戻る。
-    static func reopen(_ fileURL: URL, in webView: WKWebView) {
-        if isPage(webView.url, at: fileURL) {
+    static func reopen(fileURL: URL, webView: WKWebView) {
+        if isPage(url: webView.url, fileURL: fileURL) {
             webView.reload()
         } else {
             webView.loadFileURL(fileURL, allowingReadAccessTo: fileURL.deletingLastPathComponent())
@@ -89,7 +97,7 @@ struct WebPage: NSViewRepresentable {
     }
 
     /// 表示しているページの URL が、質問のページのファイル (`QuestionTab.fileURL`) を指すか。`#` より後の違いは見ない。タブが閉じていて `fileURL` が無い時は false。
-    static func isPage(_ url: URL?, at fileURL: URL?) -> Bool {
+    static func isPage(url: URL?, fileURL: URL?) -> Bool {
         guard let url, url.isFileURL else { return false }
         return url.standardizedFileURL.path == fileURL?.path
     }
@@ -104,6 +112,10 @@ struct WebPage: NSViewRepresentable {
         private let tabID: QuestionTab.ID
         private let model: AppModel
         var reloadCount: Int
+        /// 表示しているページから、返信を受け取るかの知らせが届いたか。
+        private var isReplyAcceptedReported = false
+        /// 返信を受け取るかの知らせより先に、埋め込みのページから届いた文。届いた順に並ぶ。
+        private var textsBeforeReport: [String] = []
         /// ページの題の変化の監視。Coordinator が解放されると監視も終わる。
         private var titleObservation: NSKeyValueObservation?
 
@@ -115,17 +127,30 @@ struct WebPage: NSViewRepresentable {
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             if message.name == WebPage.replyAcceptedMessageName {
-                // タブの中のリンクで開いた別のページや埋め込みのページの知らせで、返信の書き先のページの値を変えないため。
-                guard message.frameInfo.isMainFrame,
-                      WebPage.isPage(message.frameInfo.request.url, at: model.tabs.first(where: { $0.id == tabID })?.fileURL),
-                      let accepted = message.body as? Bool else { return }
-                model.setReplyAccepted(accepted: accepted, tabID: tabID)
+                guard message.frameInfo.isMainFrame, let accepted = message.body as? Bool else { return }
+                // タブの中のリンクで開いた別のページの知らせで、返信の書き先のページの値を変えないため。
+                if WebPage.isPage(url: message.frameInfo.request.url, fileURL: model.tabs.first(where: { $0.id == tabID })?.fileURL) {
+                    model.setReplyAccepted(accepted: accepted, tabID: tabID)
+                }
+                isReplyAcceptedReported = true
+                textsBeforeReport.forEach { model.receiveCopiedText($0, for: tabID) }
+                textsBeforeReport = []
                 return
             }
             guard let text = message.body as? String else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
-            model.receiveCopiedText(text, for: tabID)
+            if isReplyAcceptedReported {
+                model.receiveCopiedText(text, for: tabID)
+            } else {
+                textsBeforeReport.append(text)
+            }
+        }
+
+        /// 別のページか読み直したページに替わった時に、前のページの知らせと、返信欄に入れる前の文を捨てる。
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            isReplyAcceptedReported = false
+            textsBeforeReport = []
         }
 
         /// ページの題 (`<title>`) が決まった時・変わった時に、タブの題へ写す。
