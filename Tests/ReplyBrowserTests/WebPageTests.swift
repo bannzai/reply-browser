@@ -16,6 +16,20 @@ final class WebPageTests: XCTestCase {
         }
     }
 
+    /// 読み込みの要求に応答せず、読み込みが終わらないスクリプトを作る。
+    private final class UnfinishedLoader: NSObject, WKURLSchemeHandler {
+        /// 読み込みを求められたか。
+        private(set) var isRequested = false
+
+        /// 求められたことだけを記録し、応答しない。
+        func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+            isRequested = true
+        }
+
+        /// 応答していないため、止める処理は無い。
+        func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {}
+    }
+
     /// condition が true になるまで最大 10 秒待つ。ならなければ message を出してテストを失敗にする。
     private func waitUntil(_ message: String, condition: @MainActor () -> Bool) async throws {
         for _ in 0..<100 where !condition() {
@@ -47,6 +61,31 @@ final class WebPageTests: XCTestCase {
         // 参照が無くなると WKWebView が解放され、読み込みが止まるため。
         withExtendedLifetime(webView) {}
         XCTAssertEqual(recorder.texts, ["old answer", "old answer resolved", "new answer"])
+    }
+
+    /// `defer` のスクリプトの読み込みが終わらないページでも、コピーした文が届く。
+    func testCopiedTextIsDeliveredWhileADeferredScriptIsStillLoading() async throws {
+        let recorder = MessageRecorder()
+        let loader = UnfinishedLoader()
+        let configuration = WKWebViewConfiguration()
+        configuration.setURLSchemeHandler(loader, forURLScheme: "unfinished")
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: WebPage.clipboardHook, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
+        configuration.userContentController.add(recorder, name: WebPage.messageName)
+        configuration.userContentController.add(recorder, name: WebPage.replyAcceptedMessageName)
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+
+        webView.loadHTMLString("""
+        <!doctype html><script defer src="unfinished://host/script.js"></script>
+        <script>navigator.clipboard.writeText('answer');</script>
+        """, baseURL: nil)
+
+        try await waitUntil("コピーした文が届く") { !recorder.texts.isEmpty }
+        // 参照が無くなると WKWebView が解放され、読み込みが止まるため。
+        withExtendedLifetime(webView) {}
+        XCTAssertEqual(recorder.texts, ["answer"])
+        XCTAssertTrue(loader.isRequested, "終わらない読み込みが始まっている")
     }
 
     /// 別のページへ移った後に開き直すと質問のページへ戻り、質問のページを出している時は変わった内容を読み直す。

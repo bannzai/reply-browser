@@ -31,10 +31,12 @@ struct WebPage: NSViewRepresentable {
     /// 「Secure context」)。アプリは受けた文を OS のクリップボードにも書くため、ページの外へ貼ることもできる。
     /// ページの解析中は `replyAcceptedReporter` が見る meta がまだ無いことがあるため、その間に書かれた文は解析が終わってから、
     /// 返信を受け取るかの知らせに続けて、書かれた順に渡す。`writeText` の Promise は渡した後に解決する。
+    /// `DOMContentLoaded` は `defer` のスクリプトの読み込みも待つため、解析の終わりは `readystatechange` で受ける
+    /// (出典: https://html.spec.whatwg.org/multipage/parsing.html#the-end )。
     static let clipboardHook = """
     (() => {
       const parsed = document.readyState === 'loading'
-        ? new Promise((resolve) => document.addEventListener('DOMContentLoaded', resolve, { once: true }))
+        ? new Promise((resolve) => document.addEventListener('readystatechange', resolve, { once: true }))
         : Promise.resolve();
       const post = (text) => {
         \(replyAcceptedReporter)
