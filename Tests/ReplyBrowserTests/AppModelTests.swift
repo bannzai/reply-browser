@@ -244,6 +244,59 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.tabs, [])
     }
 
+    /// 返信を受け取らないページには、書きかけの返信があっても返信を書かず、タブを残して理由を出す。
+    func testSendAndCloseOnAPageNotAcceptingRepliesWritesNothingAndTellsTheReason() throws {
+        let model = makeModel()
+        let page = try makePage("a")
+        model.open(page)
+        let id = try XCTUnwrap(model.selection)
+        model.setDraft("先に書いた文", for: id)
+        model.setReplyAccepted(accepted: false, tabID: id)
+
+        model.sendAndClose(id)
+
+        XCTAssertEqual(ReplyFiles.files(.reply, for: page), [])
+        XCTAssertEqual(ReplyFiles.files(.closed, for: page), [])
+        XCTAssertEqual(model.tabs.first?.draft, "先に書いた文")
+        XCTAssertEqual(model.errorMessage, "このページは返信を受け取らないため、返信を送れませんでした")
+    }
+
+    /// 返信を受け取らないページのタブを閉じると、閉じた印だけが書かれる。ページが書いた文は返信欄に入らず、閉じる前の確認も出ない。
+    func testClosingAPageNotAcceptingRepliesWritesOnlyAMarker() throws {
+        let model = makeModel()
+        let page = try makePage("a")
+        model.open(page)
+        let id = try XCTUnwrap(model.selection)
+        model.setReplyAccepted(accepted: false, tabID: id)
+        model.receiveCopiedText("ページの文", for: id)
+        XCTAssertEqual(model.tabs.first?.draft, "")
+
+        model.requestClose(id)
+
+        XCTAssertNil(model.closeConfirmation)
+        XCTAssertEqual(model.tabs, [])
+        XCTAssertEqual(ReplyFiles.files(.closed, for: page).count, 1)
+        XCTAssertEqual(ReplyFiles.files(.reply, for: page), [])
+        XCTAssertEqual(model.replyNotAcceptedTabIDs, [], "閉じたタブの記録を残さない")
+        model.setReplyAccepted(accepted: false, tabID: id)
+        XCTAssertEqual(model.replyNotAcceptedTabIDs, [], "閉じた後に届いた知らせで記録を作らない")
+    }
+
+    /// 読み直したページが返信を受け取るようになっていれば、また送信できる。
+    func testAPageAcceptingRepliesAgainAfterReloadCanBeSent() throws {
+        let model = makeModel()
+        let page = try makePage("a")
+        model.open(page)
+        let id = try XCTUnwrap(model.selection)
+        model.setReplyAccepted(accepted: false, tabID: id)
+
+        model.setReplyAccepted(accepted: true, tabID: id)
+        model.setDraft("返信", for: id)
+
+        XCTAssertTrue(model.send(id))
+        XCTAssertEqual(ReplyFiles.files(.reply, for: page).count, 1)
+    }
+
     func testSendAndCloseKeepsTheTabAndDraftWhenTheReplyCannotBeWritten() throws {
         let model = makeModel()
         let page = try makePage("a")

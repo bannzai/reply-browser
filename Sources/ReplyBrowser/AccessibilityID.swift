@@ -6,4 +6,6 @@ enum AccessibilityID {
     static let sendAndCloseButton = "sendAndCloseButton"
     static let closeTabButton = "closeTabButton"
     static let replyCount = "replyCount"
+    /// 返信を受け取らないページで、返信欄の代わりに出す文。
+    static let replyNotAccepted = "replyNotAccepted"
 }

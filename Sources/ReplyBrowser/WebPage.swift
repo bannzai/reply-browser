@@ -12,16 +12,35 @@ struct WebPage: NSViewRepresentable {
     /// ページから受け取るメッセージの名前 (`window.webkit.messageHandlers.<名前>`)。
     static let messageName = "replyBrowser"
 
+    /// ページが返信を受け取るかを知らせるメッセージの名前。中身は、受け取るなら true の真偽値。
+    static let replyAcceptedMessageName = "replyBrowserReplyAccepted"
+
+    /// ページを読み込むたびに、返信を受け取るかをアプリへ知らせるスクリプト。
+    /// `<meta name="reply-browser-reply" content="none">` があるページだけを、返信を受け取らないページとして扱う (README「ページを作る側へ」)。
+    static let replyAcceptedReporter = """
+    window.webkit.messageHandlers.\(replyAcceptedMessageName).postMessage(
+      document.querySelector('meta[name="reply-browser-reply"][content="none"]') === null
+    );
+    """
+
     /// ページがクリップボードへ文を書く呼び出し (`navigator.clipboard.writeText`) を、アプリへの通知に置き換えるスクリプト。
     ///
     /// html-plan の「Copy response」のように、答えをクリップボードへ書くページの答えを返信欄へ入れるために使う。
     /// `file://` のページは WKWebView では安全なコンテキストでなく `navigator.clipboard` が無いことがあるため、
     /// 無い時は代わりのオブジェクトを置く (出典: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API の
     /// 「Secure context」)。アプリは受けた文を OS のクリップボードにも書くため、ページの外へ貼ることもできる。
+    /// ページの解析中は `replyAcceptedReporter` が見る meta がまだ無いことがあるため、その間に書かれた文は解析が終わってから、
+    /// 返信を受け取るかの知らせに続けて、書かれた順に渡す。`writeText` の Promise は渡した後に解決する。
     static let clipboardHook = """
     (() => {
-      const post = (text) => window.webkit.messageHandlers.\(messageName).postMessage(String(text));
-      const writeText = (text) => { post(text); return Promise.resolve(); };
+      const parsed = document.readyState === 'loading'
+        ? new Promise((resolve) => document.addEventListener('DOMContentLoaded', resolve, { once: true }))
+        : Promise.resolve();
+      const post = (text) => {
+        \(replyAcceptedReporter)
+        window.webkit.messageHandlers.\(messageName).postMessage(String(text));
+      };
+      const writeText = (text) => parsed.then(() => post(text));
       if (navigator.clipboard) {
         navigator.clipboard.writeText = writeText;
       } else {
@@ -40,6 +59,10 @@ struct WebPage: NSViewRepresentable {
             WKUserScript(source: Self.clipboardHook, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         )
         configuration.userContentController.add(context.coordinator, name: Self.messageName)
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: Self.replyAcceptedReporter, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
+        configuration.userContentController.add(context.coordinator, name: Self.replyAcceptedMessageName)
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         context.coordinator.observeTitle(of: webView)
@@ -50,12 +73,28 @@ struct WebPage: NSViewRepresentable {
     func updateNSView(_ webView: WKWebView, context: Context) {
         if context.coordinator.reloadCount != reloadCount {
             context.coordinator.reloadCount = reloadCount
-            webView.reload()
+            Self.reopen(tab.fileURL, in: webView)
         }
+    }
+
+    /// 質問のページを読み直す。ページの中のリンクで別のページへ移っていた時は、質問のページへ戻る。
+    static func reopen(_ fileURL: URL, in webView: WKWebView) {
+        if isPage(webView.url, at: fileURL) {
+            webView.reload()
+        } else {
+            webView.loadFileURL(fileURL, allowingReadAccessTo: fileURL.deletingLastPathComponent())
+        }
+    }
+
+    /// 表示しているページの URL が、質問のページのファイル (`QuestionTab.fileURL`) を指すか。`#` より後の違いは見ない。タブが閉じていて `fileURL` が無い時は false。
+    static func isPage(_ url: URL?, at fileURL: URL?) -> Bool {
+        guard let url, url.isFileURL else { return false }
+        return url.standardizedFileURL.path == fileURL?.path
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: messageName)
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: replyAcceptedMessageName)
     }
 
     @MainActor
@@ -73,6 +112,14 @@ struct WebPage: NSViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == WebPage.replyAcceptedMessageName {
+                // タブの中のリンクで開いた別のページや埋め込みのページの知らせで、返信の書き先のページの値を変えないため。
+                guard message.frameInfo.isMainFrame,
+                      WebPage.isPage(message.frameInfo.request.url, at: model.tabs.first(where: { $0.id == tabID })?.fileURL),
+                      let accepted = message.body as? Bool else { return }
+                model.setReplyAccepted(accepted: accepted, tabID: tabID)
+                return
+            }
             guard let text = message.body as? String else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
