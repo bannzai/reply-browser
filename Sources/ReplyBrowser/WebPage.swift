@@ -30,6 +30,17 @@ struct WebPage: NSViewRepresentable {
     })();
     """
 
+    /// ページが返信を受け取るかを知らせるメッセージの名前。中身は、受け取るなら true の真偽値。
+    static let replyAcceptedMessageName = "replyBrowserReplyAccepted"
+
+    /// ページを読み込むたびに、返信を受け取るかをアプリへ知らせるスクリプト。
+    /// `<meta name="reply-browser-reply" content="none">` があるページだけを、返信を受け取らないページとして扱う (README「ページを作る側へ」)。
+    static let replyAcceptedReporter = """
+    window.webkit.messageHandlers.\(replyAcceptedMessageName).postMessage(
+      document.querySelector('meta[name="reply-browser-reply"][content="none"]') === null
+    );
+    """
+
     func makeCoordinator() -> Coordinator {
         Coordinator(tabID: tab.id, model: model, reloadCount: reloadCount)
     }
@@ -40,6 +51,10 @@ struct WebPage: NSViewRepresentable {
             WKUserScript(source: Self.clipboardHook, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         )
         configuration.userContentController.add(context.coordinator, name: Self.messageName)
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: Self.replyAcceptedReporter, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
+        configuration.userContentController.add(context.coordinator, name: Self.replyAcceptedMessageName)
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         context.coordinator.observeTitle(of: webView)
@@ -56,6 +71,7 @@ struct WebPage: NSViewRepresentable {
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: messageName)
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: replyAcceptedMessageName)
     }
 
     @MainActor
@@ -73,6 +89,11 @@ struct WebPage: NSViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == WebPage.replyAcceptedMessageName {
+                guard let accepted = message.body as? Bool else { return }
+                model.setReplyAccepted(accepted: accepted, tabID: tabID)
+                return
+            }
             guard let text = message.body as? String else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)

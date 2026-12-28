@@ -27,8 +27,12 @@ struct ContentView: View {
                         }
                     }
                     .frame(minHeight: 240)
-                    ReplyPane(tab: selected)
-                        .frame(minHeight: 150, idealHeight: 200)
+                    if model.replyNotAcceptedTabIDs.contains(selected.id) {
+                        ReplyNotAcceptedPane(tab: selected)
+                    } else {
+                        ReplyPane(tab: selected)
+                            .frame(minHeight: 150, idealHeight: 200)
+                    }
                 }
                 .navigationTitle(selected.title)
                 .navigationSubtitle(selected.fileURL.path.abbreviatingHome)
@@ -49,11 +53,17 @@ struct ContentView: View {
             ),
             presenting: model.closeConfirmation
         ) { id in
-            Button("送信して閉じる") { model.sendAndClose(id) }
+            if !model.replyNotAcceptedTabIDs.contains(id) {
+                Button("送信して閉じる") { model.sendAndClose(id) }
+            }
             Button("送信せずに閉じる", role: .destructive) { model.close(id) }
             Button("キャンセル", role: .cancel) {}
-        } message: { _ in
-            Text("返信欄に書いた文は まだ送信されていません")
+        } message: { id in
+            Text(
+                model.replyNotAcceptedTabIDs.contains(id)
+                    ? "このページは返信を受け取らないため 返信欄に書いた文は送信できません"
+                    : "返信欄に書いた文は まだ送信されていません"
+            )
         }
         .alert(
             "操作に失敗しました",
@@ -80,7 +90,7 @@ private struct TabListView: View {
     var body: some View {
         List(selection: $model.selection) {
             ForEach(model.tabs) { tab in
-                TabRow(tab: tab, replyCount: model.replyCount(for: tab))
+                TabRow(tab: tab, replyCount: model.replyCount(for: tab), acceptsReply: !model.replyNotAcceptedTabIDs.contains(tab.id))
                     .tag(tab.id)
                     .contextMenu {
                         Button("Finder で表示") {
@@ -105,6 +115,8 @@ private struct TabListView: View {
 private struct TabRow: View {
     let tab: QuestionTab
     let replyCount: Int
+    /// ページが返信を受け取るか。false の行には「返信待ち」を出さない。
+    let acceptsReply: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -124,13 +136,34 @@ private struct TabRow: View {
                 Label("未送信の返信あり", systemImage: "pencil.circle")
                     .font(.caption)
                     .foregroundStyle(.orange)
-            } else {
+            } else if acceptsReply {
                 Label("返信待ち", systemImage: "circle")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// 返信を受け取らないページの下に、返信欄の代わりに出す帯。返信を送れない理由と、タブを閉じるボタンだけを置く。
+private struct ReplyNotAcceptedPane: View {
+    /// タブを閉じる操作の渡し先。
+    @EnvironmentObject private var model: AppModel
+    /// 選んでいるタブ。
+    let tab: QuestionTab
+
+    var body: some View {
+        HStack {
+            Text("このページは読むだけのページです。返信は受け取りません")
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier(AccessibilityID.replyNotAccepted)
+            Spacer()
+            Button("閉じる") { model.requestClose(tab.id) }
+                .accessibilityIdentifier(AccessibilityID.closeTabButton)
+        }
+        .padding(12)
+        .background(.bar)
     }
 }
 

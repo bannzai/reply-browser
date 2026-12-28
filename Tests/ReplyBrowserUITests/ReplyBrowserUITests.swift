@@ -18,14 +18,16 @@ final class ReplyBrowserUITests: XCTestCase {
     }
 
     /// 答えをクリップボードへ書くボタンを持つページ。html-plan の Copy response と同じ呼び出し方をする。
-    /// - Parameter extra: body の終わりに足す HTML。
-    private func makePage(title: String, extra: String = "") throws -> URL {
+    /// - Parameters:
+    ///   - extra: body の終わりに足す HTML。
+    ///   - head: head の終わりに足す HTML。
+    private func makePage(title: String, extra: String = "", head: String = "") throws -> URL {
         let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let html = directory.appendingPathComponent("question.html")
         let source = """
         <!doctype html>
-        <html lang="ja"><head><meta charset="utf-8"><title>\(title)</title></head>
+        <html lang="ja"><head><meta charset="utf-8"><title>\(title)</title>\(head)</head>
         <body>
           <h1>\(title)</h1>
           <button onclick="navigator.clipboard.writeText('answer from page').then(() => { document.getElementById('state').textContent = 'copied'; })">Copy response</button>
@@ -286,6 +288,44 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: try XCTUnwrap(files(in: directory, containing: ".reply-").first), encoding: .utf8), "sent and kept open")
         XCTAssertTrue(app.outlines.staticTexts["Not answered yet"].exists, "空の返信欄の ⌘↩ でも、⇧⌘↩ でも、タブは閉じない")
         XCTAssertEqual(files(in: directory, containing: ".closed-").count, 0)
+    }
+
+    /// 返信を受け取らないと表したページでは、返信欄と送信のボタンが無く、送信のキーも効かず、閉じると閉じた印だけが書かれる。
+    func testAPageNotAcceptingRepliesCannotBeSentAndClosingWritesOnlyAMarker() throws {
+        let page = try makePage(title: "Daily report", head: #"<meta name="reply-browser-reply" content="none">"#)
+        let app = launch(opening: page)
+        let directory = page.deletingLastPathComponent()
+
+        XCTAssertTrue(app.staticTexts[AccessibilityID.replyNotAccepted].waitForExistence(timeout: 20), "返信を送れない理由が画面に出る")
+        XCTAssertFalse(app.outlines.staticTexts["返信待ち"].exists, "サイドバーの行に「返信待ち」を出さない")
+        XCTAssertFalse(app.textViews[AccessibilityID.replyEditor].exists)
+        XCTAssertFalse(app.buttons[AccessibilityID.sendButton].exists)
+        XCTAssertFalse(app.buttons[AccessibilityID.sendAndCloseButton].exists)
+        app.webViews.buttons["Copy response"].click()
+        XCTAssertTrue(app.webViews.staticTexts["copied"].waitForExistence(timeout: 10))
+        app.typeKey(.return, modifierFlags: .command)
+        app.typeKey(.return, modifierFlags: [.command, .shift])
+        saveScreenshot(app, name: "reply-not-accepted")
+        XCTAssertTrue(app.outlines.staticTexts["Daily report"].exists, "送信のキーではタブが閉じない")
+
+        app.buttons[AccessibilityID.closeTabButton].click()
+
+        XCTAssertTrue(app.staticTexts["質問はありません"].waitForExistence(timeout: 10))
+        XCTAssertEqual(files(in: directory, containing: ".reply-").count, 0)
+        XCTAssertEqual(files(in: directory, containing: ".closed-").count, 1)
+    }
+
+    /// `reply-browser-reply` の値が `none` でないページと、名前が似ているだけの meta のページでは、今までどおり返信欄が出る。
+    func testPagesWithSimilarMetaTagsStillAcceptReplies() throws {
+        let app = launch(opening: try makePage(
+            title: "Similar meta",
+            head: #"<meta name="reply-browser-reply" content="text"><meta name="reply-browser" content="none">"#
+        ))
+
+        focusPageByCopyingTheAnswer(app: app)
+
+        XCTAssertTrue(app.buttons[AccessibilityID.sendAndCloseButton].isEnabled)
+        XCTAssertFalse(app.staticTexts[AccessibilityID.replyNotAccepted].exists)
     }
 
     func testCommandReturnSendsTheReplyAndClosesTheTabWhileThePageHasFocus() throws {
