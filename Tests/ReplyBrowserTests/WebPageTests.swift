@@ -259,19 +259,19 @@ final class WebPageTests: XCTestCase {
         page.model.setDraft("書きかけ", for: page.tabID)
         try await waitUntil("解析が止まる") { loader.task != nil }
         let question = try XCTUnwrap(page.webView.url)
-        let coordinator = try XCTUnwrap(page.webView.navigationDelegate as? WebPage.Coordinator)
+        let navigationDelegate = try XCTUnwrap(page.webView.navigationDelegate)
 
-        coordinator.webView(page.webView, didFailProvisionalNavigation: nil, withError: URLError(
+        navigationDelegate.webView?(page.webView, didFailProvisionalNavigation: nil, withError: URLError(
             .fileDoesNotExist,
             userInfo: [NSURLErrorFailingURLErrorKey: question.deletingLastPathComponent().appendingPathComponent("missing.html")]
         ))
         XCTAssertFalse(page.model.send(page.tabID), "リンク先の失敗")
-        coordinator.webView(page.webView, didFailProvisionalNavigation: nil, withError: URLError(
+        navigationDelegate.webView?(page.webView, didFailProvisionalNavigation: nil, withError: URLError(
             .cancelled, userInfo: [NSURLErrorFailingURLErrorKey: question]
         ))
         XCTAssertFalse(page.model.send(page.tabID), "質問のページの取り消し")
 
-        coordinator.webView(page.webView, didFailProvisionalNavigation: nil, withError: URLError(
+        navigationDelegate.webView?(page.webView, didFailProvisionalNavigation: nil, withError: URLError(
             .fileDoesNotExist, userInfo: [NSURLErrorFailingURLErrorKey: question]
         ))
         XCTAssertTrue(page.model.send(page.tabID), "質問のページの失敗")
