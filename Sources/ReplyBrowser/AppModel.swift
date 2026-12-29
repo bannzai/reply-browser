@@ -45,6 +45,10 @@ final class AppModel: ObservableObject {
     }
     /// タブごとの、ページを読み直した回数。同じファイルを開き直した時に増やし、表示側が読み直す。
     @Published private(set) var reloadCounts: [QuestionTab.ID: Int] = [:]
+    /// 返信を受け取らないと表しているページのタブ。ページの HTML が正なので `tabs.json` には保存せず、ページを読み込むたびに決め直す。
+    @Published private(set) var replyNotAcceptedTabIDs: Set<QuestionTab.ID> = []
+    /// ページを読み込み始めてから、返信を受け取るかがまだ分かっていないタブ。`replyNotAcceptedTabIDs` は、分かるまで前に読み込んだ時の値のまま残る。
+    private var replyAcceptancePendingTabIDs: Set<QuestionTab.ID> = []
     /// 未送信の返信が残ったまま閉じようとしていて、確認を待っているタブ。
     @Published var closeConfirmation: QuestionTab.ID?
     /// 画面に出す失敗の文 (返信を書けなかった等)。
@@ -112,8 +116,30 @@ final class AppModel: ObservableObject {
         update(id) { $0.draft = draft }
     }
 
-    /// ページがクリップボードへ書こうとした文 (html-plan の Copy response 等) を返信欄に入れる。
+    /// ページを読み込み始めたタブを、返信を受け取るかが分かるまで送信できない状態にする。開いていないタブでは何もしない。
+    func beginReplyAcceptanceCheck(tabID: QuestionTab.ID) {
+        guard tabs.contains(where: { $0.id == tabID }) else { return }
+        replyAcceptancePendingTabIDs.insert(tabID)
+    }
+
+    /// 返信を受け取るかを待つのを終える。ページから知らせが無かった時は、前の値 (無ければ、受け取る) のまま送信できるようになる。
+    func endReplyAcceptanceCheck(tabID: QuestionTab.ID) {
+        replyAcceptancePendingTabIDs.remove(tabID)
+    }
+
+    /// 読み込んだページが返信を受け取るか (`accepted`) を、タブに写す。開いていないタブでは何もしない。
+    func setReplyAccepted(accepted: Bool, tabID: QuestionTab.ID) {
+        guard tabs.contains(where: { $0.id == tabID }), replyNotAcceptedTabIDs.contains(tabID) == accepted else { return }
+        if accepted {
+            replyNotAcceptedTabIDs.remove(tabID)
+        } else {
+            replyNotAcceptedTabIDs.insert(tabID)
+        }
+    }
+
+    /// ページがクリップボードへ書こうとした文 (html-plan の Copy response 等) を返信欄に入れる。返信を受け取らないページの文は入れない。
     func receiveCopiedText(_ text: String, for id: QuestionTab.ID) {
+        guard !replyNotAcceptedTabIDs.contains(id) else { return }
         update(id) { tab in
             tab.draft = Self.draft(afterCopying: text, current: tab.draft, previousCopied: tab.copiedText)
             tab.copiedText = text
@@ -164,6 +190,7 @@ final class AppModel: ObservableObject {
 
     /// 返信欄の文を返信のファイルに書き、返信欄を空にする。空の返信欄では何もしない。
     /// ほかの画面で閉じられたページには書かず、送れなかったことを `errorMessage` に出す (閉じた印より後の返信を agent は読まないため)。
+    /// 返信を受け取らないページと、受け取るかがまだ分からないページにも書かず、同じように `errorMessage` に出す。
     /// - Returns: 返信欄が空か、ファイルに書けた時に true。
     @discardableResult
     func send(_ id: QuestionTab.ID) -> Bool {
@@ -172,7 +199,15 @@ final class AppModel: ObservableObject {
             errorMessage = "このページはほかの画面で閉じられたため、返信を送れませんでした"
             return false
         }
+        guard !replyNotAcceptedTabIDs.contains(id) else {
+            errorMessage = "このページは返信を受け取らないため、返信を送れませんでした"
+            return false
+        }
         guard !tab.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return true }
+        guard !replyAcceptancePendingTabIDs.contains(id) else {
+            errorMessage = "ページの読み込みが終わっていないため、返信を送れませんでした。読み込みが終わってから送ってください"
+            return false
+        }
         do {
             try ReplyFiles.writeReply(tab.draft, for: tab.fileURL, now: now())
         } catch {
@@ -236,6 +271,8 @@ final class AppModel: ObservableObject {
         let id = tabs[index].id
         tabs.remove(at: index)
         reloadCounts[id] = nil
+        replyNotAcceptedTabIDs.remove(id)
+        replyAcceptancePendingTabIDs.remove(id)
         if closeConfirmation == id {
             closeConfirmation = nil
         }
