@@ -136,7 +136,7 @@ struct WebPage: NSViewRepresentable {
                 if isQuestionPage(url: message.frameInfo.request.url) {
                     model.setReplyAccepted(accepted: accepted, tabID: tabID)
                 }
-                endReplyAcceptanceCheck()
+                endReplyAcceptanceCheck(pageURL: message.frameInfo.request.url)
                 return
             }
             guard let text = message.body as? String else { return }
@@ -160,30 +160,36 @@ struct WebPage: NSViewRepresentable {
 
         /// 読み込みが終わっても知らせが無いページ (スクリプトが動かない形式のファイル) で、返信を送れないままにしない。
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            endReplyAcceptanceCheck()
+            endReplyAcceptanceCheck(pageURL: webView.url)
         }
 
         /// 途中で読み込めなくなったページで、返信を送れないままにしない。
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-            endReplyAcceptanceCheck(error: error)
+            endReplyAcceptanceCheck(error: error, pageURL: webView.url)
         }
 
-        /// 読み込めないページ (ファイルが無い等) で、返信を送れないままにしない。
+        /// 質問のページが読み込めない (ファイルが無い等) 時に、返信を送れないままにしない。リンク先を読み込めなかった時は、質問のページが出たままなので何もしない。
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-            endReplyAcceptanceCheck(error: error)
-        }
-
-        /// 読み込みの失敗で、返信を受け取るかを待つのを終える。別の読み込みに替わって取り消された時は、替わった読み込みの結果を待つ。
-        private func endReplyAcceptanceCheck(error: any Error) {
-            if (error as? URLError)?.code != .cancelled {
-                endReplyAcceptanceCheck()
+            let failingURL = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
+            if isQuestionPage(url: failingURL) {
+                endReplyAcceptanceCheck(error: error, pageURL: failingURL)
             }
         }
 
-        /// 返信を受け取るかを待つのを終え、待たせていた文を届いた順に返信欄へ渡す。
-        private func endReplyAcceptanceCheck() {
+        /// pageURL のページの読み込みの失敗で、返信を受け取るかを待つのを終える。別の読み込みに替わって取り消された時は、替わった読み込みの結果を待つ。
+        private func endReplyAcceptanceCheck(error: any Error, pageURL: URL?) {
+            if (error as? URLError)?.code != .cancelled {
+                endReplyAcceptanceCheck(pageURL: pageURL)
+            }
+        }
+
+        /// pageURL のページの知らせを待つのを終え、待たせていた文を届いた順に返信欄へ渡す。
+        /// 質問のページが返信を受け取るかはリンク先のページでは決まらないため、送信できるようにするのは pageURL が質問のページの時だけ。
+        private func endReplyAcceptanceCheck(pageURL: URL?) {
             isReplyAcceptedReported = true
-            model.endReplyAcceptanceCheck(tabID: tabID)
+            if isQuestionPage(url: pageURL) {
+                model.endReplyAcceptanceCheck(tabID: tabID)
+            }
             textsBeforeReport.forEach { model.receiveCopiedText($0, for: tabID) }
             textsBeforeReport = []
         }

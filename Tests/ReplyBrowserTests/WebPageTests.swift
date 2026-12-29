@@ -44,11 +44,18 @@ final class WebPageTests: XCTestCase {
 
     /// アプリと同じ組み立てで html を質問ページとして開く。`unfinished:` の読み込みは loader が受ける。
     private func openPage(html: String, loader: UnfinishedLoader) throws -> (model: AppModel, tabID: QuestionTab.ID, webView: WKWebView) {
+        try openPage(data: Data(html.utf8), fileName: "question.html", loader: loader)
+    }
+
+    /// アプリと同じ組み立てで、中身が data の fileName のファイルを質問ページとして開く。`unfinished:` の読み込みは loader が受ける。
+    private func openPage(
+        data: Data, fileName: String, loader: UnfinishedLoader
+    ) throws -> (model: AppModel, tabID: QuestionTab.ID, webView: WKWebView) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WebPageTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try FileManager.default.removeItem(at: directory) }
-        let question = directory.appendingPathComponent("question.html")
-        try Data(html.utf8).write(to: question)
+        let question = directory.appendingPathComponent(fileName)
+        try data.write(to: question)
         let model = AppModel(stateDirectory: directory.appendingPathComponent("state"))
         model.open(question)
         let tab = try XCTUnwrap(model.tabs.first)
@@ -58,6 +65,7 @@ final class WebPageTests: XCTestCase {
             configuration: configuration,
             coordinator: WebPage.Coordinator(tabID: tab.id, model: model, reloadCount: 0)
         )
+        model.beginReplyAcceptanceCheck(tabID: tab.id)
         webView.loadFileURL(tab.fileURL, allowingReadAccessTo: directory)
         return (model, tab.id, webView)
     }
@@ -241,6 +249,64 @@ final class WebPageTests: XCTestCase {
         try await waitUntil("返信を送れる") { page.model.send(page.tabID) }
         withExtendedLifetime(page.webView) {}
         XCTAssertEqual(page.model.replyCount(for: tab), 1)
+    }
+
+    /// 返信を受け取るかが分かる前に、リンク先を読み込めなかった時と質問のページの読み込みが取り消された時は、まだ送れない。
+    /// 質問のページを読み込めなかった時は送れる。
+    func testOnlyAFailureOfTheQuestionPageAllowsSendingBeforeTheReport() async throws {
+        let loader = UnfinishedLoader()
+        let page = try openPage(html: "<!doctype html><script src=\"unfinished://host/script.js\"></script>", loader: loader)
+        page.model.setDraft("書きかけ", for: page.tabID)
+        try await waitUntil("解析が止まる") { loader.task != nil }
+        let question = try XCTUnwrap(page.webView.url)
+        let coordinator = try XCTUnwrap(page.webView.navigationDelegate as? WebPage.Coordinator)
+
+        coordinator.webView(page.webView, didFailProvisionalNavigation: nil, withError: URLError(
+            .fileDoesNotExist,
+            userInfo: [NSURLErrorFailingURLErrorKey: question.deletingLastPathComponent().appendingPathComponent("missing.html")]
+        ))
+        XCTAssertFalse(page.model.send(page.tabID), "リンク先の失敗")
+        coordinator.webView(page.webView, didFailProvisionalNavigation: nil, withError: URLError(
+            .cancelled, userInfo: [NSURLErrorFailingURLErrorKey: question]
+        ))
+        XCTAssertFalse(page.model.send(page.tabID), "質問のページの取り消し")
+
+        coordinator.webView(page.webView, didFailProvisionalNavigation: nil, withError: URLError(
+            .fileDoesNotExist, userInfo: [NSURLErrorFailingURLErrorKey: question]
+        ))
+        XCTAssertTrue(page.model.send(page.tabID), "質問のページの失敗")
+    }
+
+    /// 返信を受け取るかが分かる前にリンク先へ移ると、リンク先の読み込みが終わっても送れない。
+    func testReplyIsNotSentOnALinkedPageOpenedBeforeTheReport() async throws {
+        let loader = UnfinishedLoader()
+        let page = try openPage(html: """
+        <!doctype html><meta name="reply-browser-reply" content="none">
+        <script src="unfinished://host/script.js"></script>
+        """, loader: loader)
+        page.model.setDraft("書きかけ", for: page.tabID)
+        try await waitUntil("解析が止まる") { loader.task != nil }
+        let directory = try XCTUnwrap(page.webView.url).deletingLastPathComponent()
+        let linked = directory.appendingPathComponent("linked.html")
+        try Data("<!doctype html><title>linked</title>".utf8).write(to: linked)
+
+        page.webView.loadFileURL(linked, allowingReadAccessTo: directory)
+        try await waitUntil("リンク先のページが出る") { page.webView.title == "linked" && !page.webView.isLoading }
+        XCTAssertFalse(page.model.send(page.tabID))
+    }
+
+    /// HTML でないファイル (PDF) の質問のページでも、読み込みが終わると書きかけの返信を送れる。
+    func testReplyIsSentOnAPDFPage() async throws {
+        let page = try openPage(
+            data: NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10)).dataWithPDF(inside: NSRect(x: 0, y: 0, width: 10, height: 10)),
+            fileName: "question.pdf",
+            loader: UnfinishedLoader()
+        )
+        page.model.setDraft("書きかけ", for: page.tabID)
+        XCTAssertFalse(page.model.send(page.tabID))
+
+        try await waitUntil("返信を送れる") { page.model.send(page.tabID) }
+        withExtendedLifetime(page.webView) {}
     }
 
     /// 読み込めないページでも、書きかけの返信を送れる。
