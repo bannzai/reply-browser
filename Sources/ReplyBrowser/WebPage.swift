@@ -31,7 +31,9 @@ struct WebPage: NSViewRepresentable {
     /// 無い時は代わりのオブジェクトを置く (出典: https://developer.mozilla.org/en-US/docs/Web/API/Clipboard_API の
     /// 「Secure context」)。アプリは受けた文を OS のクリップボードにも書くため、ページの外へ貼ることもできる。
     /// ページの解析中は `replyAcceptedReporter` が見る meta がまだ無いことがあるため、返信を受け取るかは解析が終わってから知らせ、
-    /// 解析中に書かれた文はその知らせに続けて、書かれた順に渡す。`writeText` の Promise は渡した後に解決する。
+    /// 書かれた文は解析を待たずに渡す (知らせより先に渡した文は `Coordinator` が返信欄に入れるのを待つ)。
+    /// `writeText` は、呼ばれた時点の値を文にして渡し、渡した後に Promise が解決する。文にできない値では Promise が失敗する
+    /// (出典: https://webidl.spec.whatwg.org/#es-DOMString )。
     /// 「戻る」で残っていたページが出る時はスクリプトが動き直さないため、`pageshow` でも知らせる
     /// (出典: https://developer.mozilla.org/en-US/docs/Web/API/Window/pageshow_event )。
     /// `DOMContentLoaded` は `defer` のスクリプトの読み込みも待つため、解析の終わりは `readystatechange` で受ける
@@ -46,9 +48,9 @@ struct WebPage: NSViewRepresentable {
       };
       parsed.then(report);
       window.addEventListener('pageshow', report);
-      const writeText = (text) => parsed.then(() => {
-        window.webkit.messageHandlers.\(messageName).postMessage(String(text));
-      });
+      const writeText = async (text) => {
+        window.webkit.messageHandlers.\(messageName).postMessage(`${text}`);
+      };
       if (navigator.clipboard) {
         navigator.clipboard.writeText = writeText;
       } else {
@@ -63,6 +65,7 @@ struct WebPage: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         let webView = Self.makeWebView(configuration: WKWebViewConfiguration(), coordinator: context.coordinator)
+        model.beginReplyAcceptanceCheck(tabID: tab.id)
         webView.loadFileURL(tab.fileURL, allowingReadAccessTo: tab.fileURL.deletingLastPathComponent())
         return webView
     }
@@ -83,6 +86,7 @@ struct WebPage: NSViewRepresentable {
     func updateNSView(_ webView: WKWebView, context: Context) {
         if context.coordinator.reloadCount != reloadCount {
             context.coordinator.reloadCount = reloadCount
+            model.beginReplyAcceptanceCheck(tabID: tab.id)
             Self.reopen(fileURL: tab.fileURL, webView: webView)
         }
     }
@@ -112,9 +116,9 @@ struct WebPage: NSViewRepresentable {
         private let tabID: QuestionTab.ID
         private let model: AppModel
         var reloadCount: Int
-        /// 表示しているページから、返信を受け取るかの知らせが届いたか。
+        /// 表示しているページから返信を受け取るかの知らせが届いたか、知らせを待つのを終えたか。
         private var isReplyAcceptedReported = false
-        /// 返信を受け取るかの知らせより先に、埋め込みのページから届いた文。届いた順に並ぶ。
+        /// 返信を受け取るかの知らせより先に、ページや埋め込みのページから届いた文。届いた順に並ぶ。
         private var textsBeforeReport: [String] = []
         /// ページの題の変化の監視。Coordinator が解放されると監視も終わる。
         private var titleObservation: NSKeyValueObservation?
@@ -129,12 +133,10 @@ struct WebPage: NSViewRepresentable {
             if message.name == WebPage.replyAcceptedMessageName {
                 guard message.frameInfo.isMainFrame, let accepted = message.body as? Bool else { return }
                 // タブの中のリンクで開いた別のページの知らせで、返信の書き先のページの値を変えないため。
-                if WebPage.isPage(url: message.frameInfo.request.url, fileURL: model.tabs.first(where: { $0.id == tabID })?.fileURL) {
+                if isQuestionPage(url: message.frameInfo.request.url) {
                     model.setReplyAccepted(accepted: accepted, tabID: tabID)
                 }
-                isReplyAcceptedReported = true
-                textsBeforeReport.forEach { model.receiveCopiedText($0, for: tabID) }
-                textsBeforeReport = []
+                endReplyAcceptanceCheck()
                 return
             }
             guard let text = message.body as? String else { return }
@@ -151,6 +153,44 @@ struct WebPage: NSViewRepresentable {
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             isReplyAcceptedReported = false
             textsBeforeReport = []
+            if isQuestionPage(url: webView.url) {
+                model.beginReplyAcceptanceCheck(tabID: tabID)
+            }
+        }
+
+        /// 読み込みが終わっても知らせが無いページ (スクリプトが動かない形式のファイル) で、返信を送れないままにしない。
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            endReplyAcceptanceCheck()
+        }
+
+        /// 途中で読み込めなくなったページで、返信を送れないままにしない。
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+            endReplyAcceptanceCheck(error: error)
+        }
+
+        /// 読み込めないページ (ファイルが無い等) で、返信を送れないままにしない。
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+            endReplyAcceptanceCheck(error: error)
+        }
+
+        /// 読み込みの失敗で、返信を受け取るかを待つのを終える。別の読み込みに替わって取り消された時は、替わった読み込みの結果を待つ。
+        private func endReplyAcceptanceCheck(error: any Error) {
+            if (error as? URLError)?.code != .cancelled {
+                endReplyAcceptanceCheck()
+            }
+        }
+
+        /// 返信を受け取るかを待つのを終え、待たせていた文を届いた順に返信欄へ渡す。
+        private func endReplyAcceptanceCheck() {
+            isReplyAcceptedReported = true
+            model.endReplyAcceptanceCheck(tabID: tabID)
+            textsBeforeReport.forEach { model.receiveCopiedText($0, for: tabID) }
+            textsBeforeReport = []
+        }
+
+        /// url が、このタブの質問のページのファイルを指すか。
+        private func isQuestionPage(url: URL?) -> Bool {
+            WebPage.isPage(url: url, fileURL: model.tabs.first(where: { $0.id == tabID })?.fileURL)
         }
 
         /// ページの題 (`<title>`) が決まった時・変わった時に、タブの題へ写す。

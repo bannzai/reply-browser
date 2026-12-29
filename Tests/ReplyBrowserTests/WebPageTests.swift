@@ -104,8 +104,41 @@ final class WebPageTests: XCTestCase {
         XCTAssertEqual(recorder.texts, ["old answer", "old answer resolved", "new answer"])
     }
 
+    /// 解析が外部のスクリプトを待って止まっていても、コピーした文がすぐに届き、Promise が解決する。
+    func testCopiedTextIsDeliveredWhileParsingIsBlocked() async throws {
+        try await assertTextsDelivered(["answer", "resolved"], html: """
+        <!doctype html><script>
+        navigator.clipboard.writeText('answer')
+          .then(() => window.webkit.messageHandlers.\(WebPage.messageName).postMessage('resolved'));
+        </script>
+        <script src="unfinished://host/script.js"></script>
+        """)
+    }
+
+    /// `writeText` に渡した物の中身を後で変えても、呼んだ時点の文が届く。文にできない物では Promise が失敗する。
+    func testWriteTextConvertsItsArgumentWhenCalled() async throws {
+        try await assertTextsDelivered(["before", "rejected"], html: """
+        <!doctype html><script>
+        const answer = { value: 'before', toString() { return this.value; } };
+        navigator.clipboard.writeText(answer);
+        answer.value = 'after';
+        navigator.clipboard.writeText({ toString() { throw new Error('no text'); } })
+          .catch(() => window.webkit.messageHandlers.\(WebPage.messageName).postMessage('rejected'));
+        </script>
+        <script src="unfinished://host/script.js"></script>
+        """)
+    }
+
     /// `defer` のスクリプトの読み込みが終わらないページでも、コピーした文が届く。
     func testCopiedTextIsDeliveredWhileADeferredScriptIsStillLoading() async throws {
+        try await assertTextsDelivered(["answer"], html: """
+        <!doctype html><script defer src="unfinished://host/script.js"></script>
+        <script>navigator.clipboard.writeText('answer');</script>
+        """)
+    }
+
+    /// `unfinished:` のスクリプトの読み込みが終わらないうちに、html のページから texts がこの順に届くことを確かめる。
+    private func assertTextsDelivered(_ texts: [String], html: String) async throws {
         let recorder = MessageRecorder()
         let loader = UnfinishedLoader()
         let configuration = WKWebViewConfiguration()
@@ -117,16 +150,12 @@ final class WebPageTests: XCTestCase {
         configuration.userContentController.add(recorder, name: WebPage.replyAcceptedMessageName)
         let webView = WKWebView(frame: .zero, configuration: configuration)
 
-        webView.loadHTMLString("""
-        <!doctype html><script defer src="unfinished://host/script.js"></script>
-        <script>navigator.clipboard.writeText('answer');</script>
-        """, baseURL: nil)
+        webView.loadHTMLString(html, baseURL: nil)
 
-        try await waitUntil("コピーした文が届く") { !recorder.texts.isEmpty }
+        try await waitUntil("メッセージが届き、読み込みが始まる") { recorder.texts.count >= texts.count && loader.task != nil }
         // 参照が無くなると WKWebView が解放され、読み込みが止まるため。
         withExtendedLifetime(webView) {}
-        XCTAssertEqual(recorder.texts, ["answer"])
-        XCTAssertNotNil(loader.task, "読み込みが終わっていない")
+        XCTAssertEqual(recorder.texts, texts)
     }
 
     /// 返信を受け取らないページでは、埋め込みのページが質問のページの解析中にコピーした文も返信欄に入らない。
@@ -158,6 +187,82 @@ final class WebPageTests: XCTestCase {
         try loader.finish()
         try await waitUntil("返信欄に文が入る") { page.model.tabs.first?.draft == text }
         withExtendedLifetime(page.webView) {}
+    }
+
+    /// 解析中に質問のページ、埋め込みのページの順にコピーすると、クリップボードにも返信欄にも後の文が残る。
+    func testLaterTextCopiedInAFrameWinsOverEarlierTextOfTheQuestionPage() async throws {
+        let loader = UnfinishedLoader()
+        let text = "frame-\(UUID().uuidString)"
+        let page = try openPage(
+            html: htmlCopyingInFrameWhileParsing(head: "<script>navigator.clipboard.writeText('first')</script>", text: text),
+            loader: loader
+        )
+
+        try await waitUntil("埋め込みのページの文が届く") { NSPasteboard.general.string(forType: .string) == text && loader.task != nil }
+        XCTAssertEqual(page.model.tabs.first?.draft, "")
+        try loader.finish()
+        try await waitUntil("返信欄に文が入る") { page.model.tabs.first?.draft == text }
+        withExtendedLifetime(page.webView) {}
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), text)
+    }
+
+    /// 返信を受け取るかが分かるまでは、書きかけの返信を送れず、タブも閉じない。受け取らないと分かった後も送れない。
+    func testReplyIsNotSentBeforeThePageIsKnownNotToAcceptReplies() async throws {
+        let loader = UnfinishedLoader()
+        let page = try openPage(html: """
+        <!doctype html><meta name="reply-browser-reply" content="none">
+        <script src="unfinished://host/script.js"></script>
+        """, loader: loader)
+        let tab = try XCTUnwrap(page.model.tabs.first)
+        page.model.setDraft("書きかけ", for: page.tabID)
+        try await waitUntil("解析が止まる") { loader.task != nil }
+
+        page.model.sendAndClose(page.tabID)
+        XCTAssertEqual(page.model.tabs.first?.draft, "書きかけ")
+        XCTAssertNotNil(page.model.errorMessage)
+
+        try loader.finish()
+        try await waitUntil("返信を受け取らないページだと分かる") { page.model.replyNotAcceptedTabIDs.contains(page.tabID) }
+        withExtendedLifetime(page.webView) {}
+        XCTAssertFalse(page.model.send(page.tabID))
+        XCTAssertEqual(page.model.replyCount(for: tab), 0)
+    }
+
+    /// 返信を受け取るページでは、解析が終わると書きかけの返信を送れる。
+    func testReplyIsSentAfterThePageIsKnownToAcceptReplies() async throws {
+        let loader = UnfinishedLoader()
+        let page = try openPage(html: "<!doctype html><script src=\"unfinished://host/script.js\"></script>", loader: loader)
+        let tab = try XCTUnwrap(page.model.tabs.first)
+        page.model.setDraft("書きかけ", for: page.tabID)
+        try await waitUntil("解析が止まる") { loader.task != nil }
+        XCTAssertFalse(page.model.send(page.tabID))
+
+        try loader.finish()
+        try await waitUntil("返信を送れる") { page.model.send(page.tabID) }
+        withExtendedLifetime(page.webView) {}
+        XCTAssertEqual(page.model.replyCount(for: tab), 1)
+    }
+
+    /// 読み込めないページでも、書きかけの返信を送れる。
+    func testReplyIsSentWhenThePageCannotBeLoaded() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("WebPageTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        let model = AppModel(stateDirectory: directory.appendingPathComponent("state"))
+        model.open(directory.appendingPathComponent("missing.html"))
+        let tab = try XCTUnwrap(model.tabs.first)
+        model.setDraft("書きかけ", for: tab.id)
+        model.beginReplyAcceptanceCheck(tabID: tab.id)
+        XCTAssertFalse(model.send(tab.id))
+        let webView = WebPage.makeWebView(
+            configuration: WKWebViewConfiguration(),
+            coordinator: WebPage.Coordinator(tabID: tab.id, model: model, reloadCount: 0)
+        )
+
+        webView.loadFileURL(tab.fileURL, allowingReadAccessTo: directory)
+        try await waitUntil("返信を送れる") { model.send(tab.id) }
+        withExtendedLifetime(webView) {}
+        XCTAssertEqual(model.replyCount(for: tab), 1)
     }
 
     /// 別のページへ移って「戻る」で質問のページへ戻った後も、コピーした文が返信欄に入る。
