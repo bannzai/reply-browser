@@ -133,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// owner がページを読んでいる最中 (`ownerIsReading`) に届いたページは、一覧に足すだけで、表示しているページもウインドウも変えない。
     /// 質問のウインドウを最小化している時・閉じている時は、ウインドウを画面に出す。
     /// 設定 `Preference.comesToFrontOnArrival` が false の時は、ウインドウを画面に出さず、`open -a` が前面にしたアプリを、前に使っていたアプリの後ろへ戻す。
+    /// ただし Finder から開いたページでは、true の時と同じに扱う。
     func application(_ application: NSApplication, open urls: [URL]) {
         let pageWindow = application.windows.first(where: Self.isPageWindow)
         let arrivedAt = Date()
@@ -162,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         application.activate(ignoringOtherApps: true)
     }
 
-    /// 今受け取っているページが、owner が Finder の「このアプリケーションで開く」などで自分で開いたものか。送り主が分からない時は false を返す。
+    /// 今受け取っているページが、owner が Finder の「このアプリケーションで開く」で自分で開いたものか。送り主が分からない時は false を返す。
     /// `application(_:open:)` の中でだけ正しい値を返す。
     private static func currentArrivalIsFromFinder() -> Bool {
         NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))
