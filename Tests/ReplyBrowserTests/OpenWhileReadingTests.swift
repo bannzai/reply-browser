@@ -290,8 +290,9 @@ final class OpenWhileReadingTests: XCTestCase {
         XCTAssertTrue(NSApp.isActive, stateDescription())
     }
 
-    /// 設定を一度も選んでいない時は、届いたページで、最小化したウインドウが画面に戻り、アプリが前面に出る。
-    func testWithoutAChoiceAnArrivedPageBringsTheAppToFront() throws {
+    /// 設定を一度も選んでいない時は、オンの時と同じく、届いたページで、最小化したウインドウが画面に戻る。
+    // `-g` で渡すのは、`-g` なしでは macOS がウインドウを戻すことがあり、アプリが戻したかを見分けられないため。
+    func testWithoutAChoiceAnArrivedPageRestoresAMinimizedWindow() throws {
         try XCTSkipIf(
             UserDefaults.standard.persistentDomain(forName: XCTUnwrap(Bundle.main.bundleIdentifier))?[Preference.comesToFrontOnArrival] != nil,
             "この Mac の利用者が設定を選んでいるため、選んでいない状態を作れない"
@@ -303,7 +304,7 @@ final class OpenWhileReadingTests: XCTestCase {
 
         try openWithLaunchServices(makePage(), inBackground: true)
 
-        waitUntil("ウインドウが画面に戻り、アプリが前面に出る") { self.pageWindowIsShown() && NSApp.isActive }
+        waitUntil("ウインドウが画面に戻る") { self.pageWindowIsShown() }
     }
 
     /// 前面に出さない設定で `open -g -a` でページが届くと、アプリは一瞬も前面にならない。

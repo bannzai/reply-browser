@@ -237,9 +237,11 @@ final class ReplyBrowserUITests: XCTestCase {
         defer { app.terminate() }
 
         // 起動したアプリが前面に出て後ろへ戻るまでは、実測で長くて 2.7 秒だった。
-        Thread.sleep(forTimeInterval: 8)
-        XCTAssertEqual(app.state, .runningBackground, "起動したアプリは動いているが、前面に無い")
-        XCTAssertEqual(finder.state, .runningForeground, "前に使っていたアプリが前面にある")
+        // XCUIApplication の state は、テストが起動していないアプリでは .notRunning のままになることがあるため、macOS の一覧で見る
+        // (実測: https://github.com/bannzai/reply-browser/actions/runs/53243703688 )。一覧は run loop が回っている間に更新される。
+        RunLoop.current.run(until: Date().addingTimeInterval(8))
+        XCTAssertFalse(NSRunningApplication.runningApplications(withBundleIdentifier: "com.github.bannzai.ReplyBrowser").isEmpty, "アプリは起動している")
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder", "前に使っていたアプリが前面にある")
 
         app.activate()
         XCTAssertTrue(app.outlines.staticTexts["Quiet cold start"].waitForExistence(timeout: 20), "前面に出すと、届いたページが一覧にある")
