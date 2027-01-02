@@ -258,6 +258,37 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertTrue(arrived.waitForNonExistence(timeout: 10), "閉じたページは一覧から消える")
     }
 
+    /// 「質問が届いたら前面に出す」をオフにしていても、owner が Finder の「このアプリケーションで開く」で自分で開いたページでは、アプリが前面に出て、
+    /// そのまま残る。
+    func testWithComingToFrontOffAPageTheOwnerOpensFromFinderBringsTheAppToFront() throws {
+        // テストが書いたページには隔離の印 (com.apple.quarantine) が付き、macOS 15 ではその確認の所で止まってアプリに届かない
+        // (実測: https://github.com/bannzai/reply-browser/actions/runs/53255636488 )。印の付かない、リポジトリに置いた見本のページを使う。
+        guard let fixtures = ProcessInfo.processInfo.environment["FIXTURES_DIR"] else {
+            throw XCTSkip("FIXTURES_DIR が無い (xcodebuild に TEST_RUNNER_FIXTURES_DIR を渡した時だけ実行する)")
+        }
+        let original = setComesToFrontToggle(isOn: false)
+        addTeardownBlock { self.setComesToFrontToggle(isOn: original) }
+        let app = launch(opening: nil)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+        let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: fixtures).appendingPathComponent("sample-question.html")])
+        XCTAssertTrue(finder.wait(for: .runningForeground, timeout: 10))
+
+        // メニューバーの並びは、アップルメニュー・Finder・ファイルの順。
+        finder.menuBars.menuBarItems.element(boundBy: 2).click()
+        let openWith = finder.menuItems.matching(NSPredicate(format: "title IN %@", ["Open With", "このアプリケーションで開く"])).firstMatch
+        openWith.hover()
+        // アップルメニューの「最近使った項目」にも同じ名前の項目があるため、「このアプリケーションで開く」の中から探す。
+        let item = openWith.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "ReplyBrowser")).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 10), "このアプリケーションで開く、の一覧にアプリがある")
+        item.click()
+
+        XCTAssertTrue(app.outlines.staticTexts["通知の既定の時刻をどちらにするか"].waitForExistence(timeout: 20), "ページが一覧に並ぶ")
+        // 後ろへ戻る時は、届いてから 0.4 秒以内に戻る (実測: https://github.com/bannzai/reply-browser/actions/runs/53235790824 )。余裕を見て 2 秒待つ。
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.github.bannzai.ReplyBrowser", "アプリは前面に残る")
+    }
+
     /// アプリを起動し、サイドバーの下の「質問が届いたら前面に出す」を isOn にして終了する。既に isOn なら変えない。
     /// - Returns: 変える前の値。
     @discardableResult

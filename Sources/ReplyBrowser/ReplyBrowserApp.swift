@@ -146,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for url in urls where url.isFileURL {
             model.open(url, keepingSelection: keepingSelection)
         }
-        guard UserDefaults.standard.bool(forKey: Preference.comesToFrontOnArrival) else {
+        guard UserDefaults.standard.bool(forKey: Preference.comesToFrontOnArrival) || Self.currentArrivalIsFromFinder() else {
             quietArrivalAt = arrivedAt
             if activeSince == nil, application.isActive {
                 quietArrivalPrecedesActivationNotice = true
@@ -160,6 +160,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pageWindow.makeKeyAndOrderFront(nil)
         }
         application.activate(ignoringOtherApps: true)
+    }
+
+    /// 今受け取っているページが、owner が Finder の「このアプリケーションで開く」などで自分で開いたものか。送り主が分からない時は false を返す。
+    /// `application(_:open:)` の中でだけ正しい値を返す。
+    private static func currentArrivalIsFromFinder() -> Bool {
+        NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))
+            .flatMap { NSRunningApplication(processIdentifier: $0.int32Value) }?.bundleIdentifier == "com.apple.finder"
     }
 
     /// 設定 `Preference.comesToFrontOnArrival` が false の時に、最後にページを受け取った時刻。受け取ったことが無い時と、そのページと一緒に
