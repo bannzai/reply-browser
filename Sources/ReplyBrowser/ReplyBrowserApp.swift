@@ -93,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// アプリが前面になった時刻を覚える。
     func applicationDidBecomeActive(_ notification: Notification) {
-        activeSince = Date()
+        activeSince = activeSince ?? Date()
         goBackIfArrivalBroughtToFront()
     }
 
@@ -140,7 +140,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard UserDefaults.standard.bool(forKey: Preference.comesToFrontOnArrival) else {
             quietArrivalAt = arrivedAt
-            goBackIfArrivalBroughtToFront()
+            if activeSince == nil, application.isActive {
+                // 起動していないアプリに `open -a` でページが渡されると、前面になった知らせ (applicationDidBecomeActive) は、既に前面にあるアプリへ
+                // ページの後に届く。届くまでの時間は決まっておらず、GitHub Actions の macOS 15 で 0.1〜0.6 秒だった
+                // (https://github.com/bannzai/reply-browser/actions/runs/53247108584 )。後ろへ戻すのは、その知らせを受けた時にする。
+                activeSince = arrivedAt
+            } else {
+                goBackIfArrivalBroughtToFront()
+            }
             return
         }
         if let pageWindow, pageWindow.isMiniaturized {
