@@ -178,11 +178,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         previousApplication.activate()
     }
 
-    /// アプリが前面になったのを、ページを渡した `open -a` によるものとみなすか。前面になった時刻とページを受け取った時刻の差が、
-    /// どちらが先でも `arrivalGrace` 秒より短い時に true を返す。
+    /// アプリが前面になったのを、ページを渡した `open -a` によるものとみなすか。前面になった後にページを受け取った時は、その差が
+    /// `arrivalGrace` 秒より短い時に、ページを受け取った後に前面になった時は、その差が `activationDelayLimit` 秒より短い時に true を返す。
     nonisolated static func arrivalBroughtToFront(activeSince: Date, arrivedAt: Date) -> Bool {
-        abs(arrivedAt.timeIntervalSince(activeSince)) < arrivalGrace
+        let activationDelay = activeSince.timeIntervalSince(arrivedAt)
+        return activationDelay > -arrivalGrace && activationDelay < activationDelayLimit
     }
+
+    /// ページを受け取ってからこの秒数が経った後に前面になったアプリは、owner が自分で前面に出したものとみなす。
+    // ページが先に届いた回の、前面になった知らせまでの時間は、GitHub Actions の macOS 15 と 26 で `open -a` を 300 回実行して最長 0.33 秒だった
+    // (https://github.com/bannzai/reply-browser/actions/runs/53239773023 がその最長の回)。長くするほど、ページが届いた直後に owner が自分で
+    // 前面に出したアプリを後ろへ戻してしまうため、最長の値に余裕を足した長さにとどめる。
+    nonisolated static let activationDelayLimit: TimeInterval = 0.5
 
     /// window が質問のウインドウか。最小化している時・閉じている時も true を返す。
     // 最小化したウインドウは canBecomeMain が false を返すため、最小化できるウインドウであることで見分ける
@@ -205,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// アプリが前面になってから、または最小化したウインドウが画面に戻ってから、この秒数が経つまでは、owner が読んでいる最中とみなさない。
-    /// アプリが前面になったのとページが届いたのの差がこの秒数より短い時は、先後を問わず、同じ `open -a` によるものとみなす。
+    /// アプリが前面になってからこの秒数が経つまでに届いたページは、アプリを前面にしたのと同じ `open -a` によるものとみなす。
     // `open -a` は、ページを渡すのと一緒にアプリを前面にし、最小化したウインドウを画面に戻す。多くの回では、それらがページより先に
     // 起き、ほかのアプリを使っていた時・ウインドウを最小化していた時に届いたページでも、受け取った時点でアプリは前面にあり、ウインドウは
     // 画面に出ている (GitHub Actions の macOS で測ると、前面になってから 0.07〜0.12 秒後にページが届いた。

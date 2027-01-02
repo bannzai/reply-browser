@@ -218,8 +218,8 @@ final class ReplyBrowserUITests: XCTestCase {
     /// 「質問が届いたら前面に出す」をオフにしている時は、起動していないアプリへ `open -a` で渡したページで、起動したアプリが前面に残らない。
     /// ページは一覧に並んでいて、アプリを前面に出すと見える。
     func testWithComingToFrontOffAPageOpenedWhileTheAppIsNotRunningDoesNotStayInFront() throws {
-        addTeardownBlock { self.setComesToFrontToggle(isOn: true) }
-        setComesToFrontToggle(isOn: false)
+        let original = setComesToFrontToggle(isOn: false)
+        addTeardownBlock { self.setComesToFrontToggle(isOn: original) }
         let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
         finder.activate()
         XCTAssertTrue(finder.wait(for: .runningForeground, timeout: 10))
@@ -244,17 +244,27 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder", "前に使っていたアプリが前面にある")
 
         app.activate()
-        XCTAssertTrue(app.outlines.staticTexts["Quiet cold start"].waitForExistence(timeout: 20), "前面に出すと、届いたページが一覧にある")
+        let arrived = app.outlines.staticTexts["Quiet cold start"]
+        XCTAssertTrue(arrived.waitForExistence(timeout: 20), "前面に出すと、届いたページが一覧にある")
+
+        // `open -a` で起動したアプリは、ページの一覧を利用者の保存先に書くため、届いたページを閉じて一覧から消してから終える。
+        arrived.click()
+        app.buttons[AccessibilityID.closeTabButton].click()
+        XCTAssertTrue(arrived.waitForNonExistence(timeout: 10), "閉じたページは一覧から消える")
     }
 
     /// アプリを起動し、サイドバーの下の「質問が届いたら前面に出す」を isOn にして終了する。既に isOn なら変えない。
-    private func setComesToFrontToggle(isOn: Bool) {
+    /// - Returns: 変える前の値。
+    @discardableResult
+    private func setComesToFrontToggle(isOn: Bool) -> Bool {
         let app = launch(opening: nil)
         let toggle = app.switches[AccessibilityID.comesToFrontToggle]
         XCTAssertTrue(toggle.waitForExistence(timeout: 20))
-        if toggle.value.map({ "\($0)" }) != (isOn ? "1" : "0") { toggle.click() }
+        let original = toggle.value.map { "\($0)" } == "1"
+        if original != isOn { toggle.click() }
         XCTAssertEqual(toggle.value.map { "\($0)" }, isOn ? "1" : "0")
         app.terminate()
+        return original
     }
 
     /// 「質問が届いたら前面に出す」は初めはオンで、オフにすると、アプリを終了して起動し直してもオフのまま残る。

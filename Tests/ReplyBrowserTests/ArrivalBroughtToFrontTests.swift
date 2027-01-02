@@ -13,7 +13,7 @@ final class ArrivalBroughtToFrontTests: XCTestCase {
 
     /// 前面になった知らせが、ページより後に届くことがある。
     func testComingToFrontJustAfterTheArrivalIsByTheArrival() {
-        XCTAssertTrue(AppDelegate.arrivalBroughtToFront(activeSince: arrivedAt.addingTimeInterval(0.999), arrivedAt: arrivedAt))
+        XCTAssertTrue(AppDelegate.arrivalBroughtToFront(activeSince: arrivedAt.addingTimeInterval(0.499), arrivedAt: arrivedAt))
     }
 
     /// ページが届くちょうど 1 秒前から前面にあったアプリは、owner が前面に出していた。
@@ -21,8 +21,8 @@ final class ArrivalBroughtToFrontTests: XCTestCase {
         XCTAssertFalse(AppDelegate.arrivalBroughtToFront(activeSince: arrivedAt.addingTimeInterval(-1), arrivedAt: arrivedAt))
     }
 
-    /// ページが届いてちょうど 1 秒後に前面になったアプリは、owner が前面に出した。
-    func testAnAppThatCameToFrontOneSecondAfterTheArrivalWasBroughtByTheOwner() {
-        XCTAssertFalse(AppDelegate.arrivalBroughtToFront(activeSince: arrivedAt.addingTimeInterval(1), arrivedAt: arrivedAt))
+    /// ページが届いてちょうど 0.5 秒後に前面になったアプリは、owner が前面に出した。
+    func testAnAppThatCameToFrontHalfASecondAfterTheArrivalWasBroughtByTheOwner() {
+        XCTAssertFalse(AppDelegate.arrivalBroughtToFront(activeSince: arrivedAt.addingTimeInterval(0.5), arrivedAt: arrivedAt))
     }
 }
