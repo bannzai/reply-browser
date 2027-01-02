@@ -286,6 +286,19 @@ final class OpenWhileReadingTests: XCTestCase {
         XCTAssertFalse(NSApp.isActive, stateDescription())
     }
 
+    /// 前面に出さない設定では、アプリが前面のままウインドウだけを最小化している時も、ページが届いた後に最小化したままになる。
+    func testWithComingToFrontOffAWindowMinimizedInTheFrontAppStaysMinimized() throws {
+        _ = try startReadingAPage()
+        setComesToFrontOnArrival(false)
+        try XCTUnwrap(pageWindow()).miniaturize(nil)
+        waitUntil("ウインドウを最小化すると、画面に出ているウインドウが無くなる") { !self.pageWindowIsShown() }
+
+        try openWithLaunchServices(makePage())
+        watchForChanges(seconds: 2)
+
+        XCTAssertEqual(pageWindow()?.isMiniaturized, true, stateDescription())
+    }
+
     /// 前面に出さない設定では、閉じているウインドウは、ページが届いた後も閉じたままになる。
     func testWithComingToFrontOffAClosedWindowStaysClosed() throws {
         setComesToFrontOnArrival(false)
