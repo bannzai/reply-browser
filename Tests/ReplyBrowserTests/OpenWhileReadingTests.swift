@@ -257,6 +257,24 @@ final class OpenWhileReadingTests: XCTestCase {
         XCTAssertTrue(pageWindowIsShown(), "出ていたウインドウは、消えずに後ろに残る")
     }
 
+    /// 前面に出さない設定では、ページが、アプリが前面になるより先に届いた時も、アプリは前に使っていたアプリの後ろへ戻る。
+    func testWithComingToFrontOffTheAppGoesBackWhenThePageArrivesBeforeTheActivation() throws {
+        setComesToFrontOnArrival(false)
+        try bringAnotherAppToFront()
+        var activationCount = 0
+        let observer = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in activationCount += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        // `open -a` ではこの順になる回を選べないため、ページの受け取りと前面化を、この順で直接起こす。
+        try XCTUnwrap(NSApp.delegate).application?(NSApp, open: [makePage()])
+        NSApp.activate(ignoringOtherApps: true)
+        waitUntil("アプリが一度前面になる") { activationCount > 0 }
+        watchForChanges(seconds: 1)
+
+        XCTAssertFalse(NSApp.isActive, stateDescription())
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder", "前に使っていたアプリが前面にある")
+    }
+
     /// 前面に出さない設定で `open -g -a` でページが届くと、アプリは一瞬も前面にならない。
     func testWithComingToFrontOffAPageOpenedInTheBackgroundNeverActivatesTheApp() throws {
         setComesToFrontOnArrival(false)
