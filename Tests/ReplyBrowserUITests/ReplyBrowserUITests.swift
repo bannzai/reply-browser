@@ -241,7 +241,10 @@ final class ReplyBrowserUITests: XCTestCase {
         // (実測: https://github.com/bannzai/reply-browser/actions/runs/53243703688 )。一覧は run loop が回っている間に更新される。
         RunLoop.current.run(until: Date().addingTimeInterval(8))
         XCTAssertFalse(NSRunningApplication.runningApplications(withBundleIdentifier: "com.github.bannzai.ReplyBrowser").isEmpty, "アプリは起動している")
-        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder", "前に使っていたアプリが前面にある")
+        // アプリが隠れた後に何を前面にするかは macOS が決める。GitHub Actions の macOS 15 では、Finder でなく loginwindow が前面になる機械があり、
+        // その機械では 6 回とも loginwindow だった (実測: https://github.com/bannzai/reply-browser/actions/runs/53247559258 )。
+        // そのため、前面のアプリの名前ではなく、このアプリが前面に無いことを見る。
+        XCTAssertNotEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.github.bannzai.ReplyBrowser", "アプリは前面に残らない")
 
         app.activate()
         let arrived = app.outlines.staticTexts["Quiet cold start"]
