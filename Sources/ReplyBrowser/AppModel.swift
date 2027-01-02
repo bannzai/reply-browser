@@ -239,17 +239,17 @@ final class AppModel: ObservableObject {
     }
 
     /// タブを閉じ、閉じた印のファイルを作る。未送信の返信は捨てる。ほかの画面で閉じられたページには、閉じた印を足さない。
+    /// 閉じた印を書けない時 (ページのディレクトリが消えた等) もタブは閉じ、書けなかったことを `errorMessage` で知らせる。
     func close(_ id: QuestionTab.ID) {
         syncWithFiles()
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let tab = tabs[index]
+        removeTab(index: index)
         do {
             try ReplyFiles.writeClosedMarker(for: tab.fileURL, now: now())
         } catch {
-            errorMessage = "閉じた印のファイルを作れませんでした: \(error.localizedDescription)"
-            return
+            errorMessage = "タブは閉じましたが、閉じた印のファイルを作れませんでした。質問した側には閉じたことが伝わりません: \(error.localizedDescription)"
         }
-        removeTab(index: index)
     }
 
     /// アプリの外 (同じファイルの決まりで返信と閉じた印を書く、ほかの画面) で起きたことを、開いているタブへ写す。
