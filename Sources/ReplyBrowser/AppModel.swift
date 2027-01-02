@@ -244,12 +244,12 @@ final class AppModel: ObservableObject {
         syncWithFiles()
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let tab = tabs[index]
+        removeTab(index: index)
         do {
             try ReplyFiles.writeClosedMarker(for: tab.fileURL, now: now())
         } catch {
             errorMessage = "タブは閉じましたが、閉じた印のファイルを作れませんでした。質問した側には閉じたことが伝わりません: \(error.localizedDescription)"
         }
-        removeTab(index: index)
     }
 
     /// アプリの外 (同じファイルの決まりで返信と閉じた印を書く、ほかの画面) で起きたことを、開いているタブへ写す。
