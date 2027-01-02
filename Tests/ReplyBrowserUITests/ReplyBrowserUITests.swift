@@ -221,9 +221,9 @@ final class ReplyBrowserUITests: XCTestCase {
         let toggle = first.switches[AccessibilityID.comesToFrontToggle]
         XCTAssertTrue(toggle.waitForExistence(timeout: 20))
         XCTAssertEqual(toggle.value.map { "\($0)" }, "1")
+        saveScreenshot(first, name: "comes-to-front-on")
         toggle.click()
         XCTAssertEqual(toggle.value.map { "\($0)" }, "0")
-        saveScreenshot(first, name: "comes-to-front-off")
         first.terminate()
 
         let second = launch(opening: nil)
@@ -231,10 +231,11 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertTrue(kept.waitForExistence(timeout: 20))
         XCTAssertEqual(kept.value.map { "\($0)" }, "0")
 
+        saveScreenshot(second, name: "comes-to-front-off")
+
         // 設定は利用者の設定のファイルに残るため、後のテストのために戻す。
         kept.click()
         XCTAssertEqual(kept.value.map { "\($0)" }, "1")
-        saveScreenshot(second, name: "comes-to-front-on")
     }
 
     func testOpenTabsAndDraftsComeBackAfterRelaunch() throws {
