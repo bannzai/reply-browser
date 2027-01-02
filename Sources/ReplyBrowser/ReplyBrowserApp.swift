@@ -94,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// アプリが前面になった時刻を覚える。
     func applicationDidBecomeActive(_ notification: Notification) {
         activeSince = Date()
+        goBackIfArrivalBroughtToFront()
     }
 
     /// アプリが前面でなくなったことを覚える。
@@ -123,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `open -a ReplyBrowser <HTML>` と Finder の「このアプリケーションで開く」で渡されたファイルを開く。
     /// owner がページを読んでいる最中 (`ownerIsReading`) に届いたページは、一覧に足すだけで、表示しているページもウインドウも変えない。
     /// 質問のウインドウを最小化している時・閉じている時は、ウインドウを画面に出す。
-    /// 設定 `Preference.comesToFrontOnArrival` が false の時は、アプリもウインドウも前に出さず、`open -a` が前に出した分を元へ戻す。
+    /// 設定 `Preference.comesToFrontOnArrival` が false の時は、ウインドウを画面に出さず、`open -a` が前面にしたアプリを、前に使っていたアプリの後ろへ戻す。
     func application(_ application: NSApplication, open urls: [URL]) {
         let pageWindow = application.windows.first(where: Self.isPageWindow)
         let arrivedAt = Date()
@@ -138,7 +139,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             model.open(url, keepingSelection: keepingSelection)
         }
         guard UserDefaults.standard.bool(forKey: Preference.comesToFrontOnArrival) else {
-            undoComingToFront(pageWindow: pageWindow, arrivedAt: arrivedAt)
+            quietArrivalAt = arrivedAt
+            goBackIfArrivalBroughtToFront()
             return
         }
         if let pageWindow, pageWindow.isMiniaturized {
@@ -149,19 +151,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         application.activate(ignoringOtherApps: true)
     }
 
-    /// ページを渡した `open -a` が、ページより先に画面へ戻したウインドウを最小化し直し、前面にしたアプリを、前に使っていたアプリの後ろへ戻す。
-    /// `arrivedAt` の直前 (`arrivalGrace` 秒以内) に起きた変化だけを戻し、owner が前から前面に出していたアプリとウインドウは変えない。
-    private func undoComingToFront(pageWindow: NSWindow?, arrivedAt: Date) {
-        if let windowRestoredAt, arrivedAt.timeIntervalSince(windowRestoredAt) < Self.arrivalGrace {
-            pageWindow?.miniaturize(nil)
-        }
-        guard let activeSince, arrivedAt.timeIntervalSince(activeSince) < Self.arrivalGrace, let previousApplication else { return }
-        if let pageWindow, pageWindow.isVisible {
+    /// 設定 `Preference.comesToFrontOnArrival` が false の時に、最後にページを受け取った時刻。受け取ったことが無ければ nil。
+    private var quietArrivalAt: Date?
+
+    /// 設定 `Preference.comesToFrontOnArrival` が false の時に届いたページと一緒にアプリが前面になっていれば、前に使っていたアプリの後ろへ戻す。
+    /// owner が前から前面に出していたアプリは変えない。
+    // ページを受け取った時と、前面になった知らせを受けた時の両方で呼ぶ。`open -a` の後にこの 2 つが届く順は決まっておらず、GitHub Actions の
+    // macOS で 150 回測ると、5 回はページが先に届いた (https://github.com/bannzai/reply-browser/actions/runs/53238718387 )。
+    private func goBackIfArrivalBroughtToFront() {
+        guard let quietArrivalAt, let activeSince, let previousApplication,
+              Self.arrivalBroughtToFront(activeSince: activeSince, arrivedAt: quietArrivalAt) else { return }
+        self.quietArrivalAt = nil
+        if let pageWindow = NSApp.windows.first(where: Self.isPageWindow), pageWindow.isVisible {
             pageWindow.orderBack(nil)
         }
         // macOS 14 からは、前面のアプリが譲らないと、ほかのアプリの activate が通らないことがある
         NSApp.yieldActivation(to: previousApplication)
         previousApplication.activate()
+    }
+
+    /// アプリが前面になったのを、ページを渡した `open -a` によるものとみなすか。前面になった時刻とページを受け取った時刻の差が、
+    /// どちらが先でも `arrivalGrace` 秒より短い時に true を返す。
+    nonisolated static func arrivalBroughtToFront(activeSince: Date, arrivedAt: Date) -> Bool {
+        abs(arrivedAt.timeIntervalSince(activeSince)) < arrivalGrace
     }
 
     /// window が質問のウインドウか。最小化している時・閉じている時も true を返す。
