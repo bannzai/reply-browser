@@ -348,6 +348,34 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertEqual(files(in: directory, containing: ".closed-").count, 1)
     }
 
+    /// 書きかけの返信があるページのディレクトリが消えた後でも、「送信せずに閉じる」でタブが閉じ、閉じた印を書けなかったことが警告に出る。
+    func testClosingWithoutSendingAfterTheDirectoryIsGoneClosesTheTabAndWarns() throws {
+        let page = try makePage(title: "Directory is gone")
+        let app = launch(opening: page)
+        let editor = app.textViews[AccessibilityID.replyEditor]
+        XCTAssertTrue(editor.waitForExistence(timeout: 20))
+        editor.click()
+        editor.typeText("draft to discard")
+        try FileManager.default.removeItem(at: page.deletingLastPathComponent())
+
+        app.buttons[AccessibilityID.closeTabButton].click()
+        let discard = app.sheets.buttons["送信せずに閉じる"]
+        XCTAssertTrue(discard.waitForExistence(timeout: 10), "書きかけがあるので、閉じる前に確認する")
+        discard.click()
+
+        XCTAssertTrue(
+            app.sheets.staticTexts
+                .matching(NSPredicate(format: "value BEGINSWITH %@", "タブは閉じましたが、閉じた印のファイルを作れませんでした"))
+                .firstMatch.waitForExistence(timeout: 10),
+            "閉じた印を書けなかったことが警告に出る"
+        )
+        saveScreenshot(app, name: "closed-without-marker-warning")
+        app.sheets.buttons["OK"].click()
+
+        XCTAssertTrue(app.staticTexts["質問はありません"].waitForExistence(timeout: 10), "タブが一覧から消える")
+        XCTAssertFalse(app.outlines.staticTexts["Directory is gone"].exists)
+    }
+
     /// 質問のページの中のリンクで、返信を受け取らない別のページへ移っても、質問への返信は書ける。
     func testFollowingALinkToAPageNotAcceptingRepliesKeepsTheReplyField() throws {
         let page = try makePage(title: "Question with a report", extra: #"<a href="report.html">open report</a>"#)

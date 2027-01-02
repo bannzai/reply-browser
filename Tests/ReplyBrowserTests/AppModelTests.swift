@@ -311,6 +311,48 @@ final class AppModelTests: XCTestCase {
         XCTAssertNotNil(model.errorMessage)
     }
 
+    /// ページのあるディレクトリが消えて閉じた印を書けなくても、タブは閉じ、書けなかったことを知らせる。ほかのタブはそのまま残る。
+    func testClosingAPageWhoseDirectoryIsGoneClosesTheTabAndWarns() throws {
+        let model = makeModel()
+        let gone = try makePage("gone")
+        let remaining = try makePage("remaining")
+        model.open(remaining)
+        model.open(gone)
+        let id = try XCTUnwrap(model.selection)
+        try FileManager.default.removeItem(at: gone.deletingLastPathComponent())
+
+        model.requestClose(id)
+
+        XCTAssertEqual(model.tabs.map(\.fileURL), [remaining.standardizedFileURL])
+        XCTAssertEqual(model.selectedTab?.fileURL, remaining.standardizedFileURL)
+        XCTAssertTrue(
+            try XCTUnwrap(model.errorMessage).hasPrefix("タブは閉じましたが、閉じた印のファイルを作れませんでした"),
+            "閉じたことが質問した側に伝わらないのを知らせる"
+        )
+    }
+
+    /// 書きかけの返信があるページも、「送信せずに閉じる」を選べば、閉じた印を書けなくても閉じる。閉じたタブは次の起動にも戻らない。
+    func testClosingWithoutSendingClosesTheTabWhenTheMarkerCannotBeWritten() throws {
+        let model = makeModel()
+        let page = try makePage("a")
+        let directory = page.deletingLastPathComponent()
+        model.open(page)
+        let id = try XCTUnwrap(model.selection)
+        model.setDraft("捨てる返信", for: id)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path) }
+
+        model.requestClose(id)
+        XCTAssertEqual(model.closeConfirmation, id, "書きかけがあるので、閉じる前に確認する")
+        model.close(id)
+
+        XCTAssertEqual(model.tabs, [])
+        XCTAssertNil(model.closeConfirmation)
+        XCTAssertNotNil(model.errorMessage)
+        XCTAssertEqual(ReplyFiles.files(.closed, for: page), [], "閉じた印を書けない条件になっている")
+        XCTAssertEqual(makeModel().tabs, [], "HTML が残っていても、閉じたタブは次の起動に戻らない")
+    }
+
     func testTabsAndDraftsSurviveARestart() throws {
         let page = try makePage("a")
         let gone = try makePage("gone")
