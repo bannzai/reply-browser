@@ -353,6 +353,32 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(makeModel().tabs, [], "HTML が残っていても、閉じたタブは次の起動に戻らない")
     }
 
+    /// 閉じた印と開いているタブの一覧のどちらも書けない時は、質問した側に伝わらないことを知らせる文を出す。
+    func testTheMarkerWarningIsShownWhenSavingTheTabsAlsoFails() throws {
+        let model = makeModel()
+        let page = try makePage("a")
+        let directories = [page.deletingLastPathComponent(), try XCTUnwrap(stateDirectory)]
+        model.open(page)
+        let id = try XCTUnwrap(model.selection)
+        XCTAssertNil(model.errorMessage)
+        for directory in directories {
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
+        }
+        defer {
+            for directory in directories {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+            }
+        }
+
+        model.close(id)
+
+        XCTAssertEqual(model.tabs, [])
+        XCTAssertTrue(
+            try XCTUnwrap(model.errorMessage).hasPrefix("タブは閉じましたが、閉じた印のファイルを作れませんでした"),
+            "保存の失敗の文で上書きされない"
+        )
+    }
+
     func testTabsAndDraftsSurviveARestart() throws {
         let page = try makePage("a")
         let gone = try makePage("gone")
