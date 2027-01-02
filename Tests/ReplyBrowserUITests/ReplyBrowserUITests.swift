@@ -270,15 +270,16 @@ final class ReplyBrowserUITests: XCTestCase {
         return original
     }
 
-    /// 「質問が届いたら前面に出す」は初めはオンで、オフにすると、アプリを終了して起動し直してもオフのまま残る。
-    func testTheComesToFrontToggleStartsOnAndKeepsTheChoiceAfterRelaunch() throws {
+    /// 「質問が届いたら前面に出す」をオフにすると、アプリを終了して起動し直してもオフのまま残る。
+    func testTheComesToFrontToggleKeepsTheChoiceAfterRelaunch() throws {
+        // 設定は利用者の設定のファイルに残るため、オンから始め、途中で失敗しても元の値に戻す。
+        let original = setComesToFrontToggle(isOn: true)
+        addTeardownBlock { self.setComesToFrontToggle(isOn: original) }
         let first = launch(opening: try makePage(title: "Focus time"))
         let toggle = first.switches[AccessibilityID.comesToFrontToggle]
         XCTAssertTrue(toggle.waitForExistence(timeout: 20))
         XCTAssertEqual(toggle.value.map { "\($0)" }, "1")
         saveScreenshot(first, name: "comes-to-front-on")
-        // 設定は利用者の設定のファイルに残るため、途中で失敗しても戻す。
-        addTeardownBlock { self.setComesToFrontToggle(isOn: true) }
         toggle.click()
         XCTAssertEqual(toggle.value.map { "\($0)" }, "0")
         first.terminate()
