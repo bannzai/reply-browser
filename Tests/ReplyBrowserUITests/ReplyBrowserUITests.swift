@@ -194,25 +194,162 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertEqual(files(in: directory, containing: ".closed-").count, 1)
     }
 
-    /// アプリが起動していない時に `open -a <アプリ> <HTML>` で渡したページは、起動したアプリのウインドウに出る (agent が質問のページを開く時と同じ経路)。
-    func testAPageOpenedWhileTheAppIsNotRunningIsShownInAWindow() throws {
-        let app = XCUIApplication()
-        app.terminate()
+    /// `open -a <テスト対象のアプリ> <HTML>` を実行し、終わるまで待つ。
+    /// - Parameter launchArguments: アプリを起動する時に渡す引数 (`--args` の後ろ)。既定は、agent が質問を送る時と同じ、引数なし。
+    private func openWithLaunchServices(page: URL, launchArguments: [String] = []) throws {
         let open = Process()
         open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         open.arguments = [
             "-a", Bundle(for: Self.self).bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
                 .deletingLastPathComponent().appendingPathComponent("ReplyBrowser.app").path,
-            try makePage(title: "Cold start question").path, "--args", "-ReplyBrowserStateDirectory", stateDirectory.path, "-ApplePersistenceIgnoreState", "YES",
-        ]
+            page.path,
+        ] + (launchArguments.isEmpty ? [] : ["--args"] + launchArguments)
         try open.run()
         open.waitUntilExit()
         XCTAssertEqual(open.terminationStatus, 0)
+    }
+
+    /// アプリが起動していない時に `open -a <アプリ> <HTML>` で渡したページは、起動したアプリのウインドウに出る (agent が質問のページを開く時と同じ経路)。
+    func testAPageOpenedWhileTheAppIsNotRunningIsShownInAWindow() throws {
+        let original = setComesToFrontToggle(isOn: true)
+        addTeardownBlock { self.setComesToFrontToggle(isOn: original) }
+        let app = XCUIApplication()
+        app.terminate()
+        try openWithLaunchServices(
+            page: makePage(title: "Cold start question"), launchArguments: ["-ReplyBrowserStateDirectory", stateDirectory.path, "-ApplePersistenceIgnoreState", "YES"]
+        )
         defer { app.terminate() }
 
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "open がアプリを起動して前面に出す")
         XCTAssertTrue(app.outlines.staticTexts["Cold start question"].waitForExistence(timeout: 20), "ウインドウのサイドバーにページの題が出る")
         XCTAssertTrue(app.webViews.buttons["Copy response"].waitForExistence(timeout: 20), "ウインドウにページが出る")
+    }
+
+    /// 「質問が届いたら前面に出す」をオフにしている時は、起動していないアプリへ `open -a` で渡したページで、起動したアプリが前面に残らない。
+    /// ページは一覧に並んでいて、アプリを前面に出すと見える。
+    func testWithComingToFrontOffAPageOpenedWhileTheAppIsNotRunningDoesNotStayInFront() throws {
+        let original = setComesToFrontToggle(isOn: false)
+        addTeardownBlock { self.setComesToFrontToggle(isOn: original) }
+        let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
+        finder.activate()
+        XCTAssertTrue(finder.wait(for: .runningForeground, timeout: 10))
+        let app = XCUIApplication()
+        try openWithLaunchServices(page: makePage(title: "Quiet cold start"))
+        defer { app.terminate() }
+
+        // 起動したアプリが前面に出て後ろへ戻るまでは、実測で長くて 2.7 秒だった。
+        // XCUIApplication の state は、テストが起動していないアプリでは .notRunning のままになることがあるため、macOS の一覧で見る
+        // (実測: https://github.com/bannzai/reply-browser/actions/runs/53243703688 )。一覧は run loop が回っている間に更新される。
+        let bundleIdentifier = "com.github.bannzai.ReplyBrowser"
+        RunLoop.current.run(until: Date().addingTimeInterval(8))
+        XCTAssertFalse(NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).isEmpty, "アプリは起動している")
+        // アプリが隠れた後に何を前面にするかは macOS が決める。GitHub Actions の macOS 15 では、Finder でなく loginwindow が前面になる機械があり、
+        // その機械では 6 回とも loginwindow だった (実測: https://github.com/bannzai/reply-browser/actions/runs/53247559258 )。
+        // そのため、前面のアプリの名前ではなく、このアプリが前面に無いことを見る。
+        XCTAssertNotEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, bundleIdentifier, "アプリは前面に残らない")
+
+        app.activate()
+        let arrived = app.outlines.staticTexts["Quiet cold start"]
+        XCTAssertTrue(arrived.waitForExistence(timeout: 20), "前面に出すと、届いたページが一覧にある")
+
+        // `open -a` で起動したアプリは、ページの一覧を利用者の保存先に書くため、届いたページを閉じて一覧から消してから終える。
+        arrived.click()
+        app.buttons[AccessibilityID.closeTabButton].click()
+        XCTAssertTrue(arrived.waitForNonExistence(timeout: 10), "閉じたページは一覧から消える")
+    }
+
+    /// 「質問が届いたら前面に出す」をオフにしていても、owner が Finder の「このアプリケーションで開く」で自分で開いたページでは、アプリが前面に出て、
+    /// そのまま残る。
+    func testWithComingToFrontOffAPageTheOwnerOpensFromFinderBringsTheAppToFront() throws {
+        let original = setComesToFrontToggle(isOn: false)
+        addTeardownBlock { self.setComesToFrontToggle(isOn: original) }
+        let app = launch(opening: nil)
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+        try openSampleQuestionFromFinder()
+
+        XCTAssertTrue(app.outlines.staticTexts["通知の既定の時刻をどちらにするか"].waitForExistence(timeout: 20), "ページが一覧に並ぶ")
+        // 後ろへ戻る時は、届いてから 0.4 秒以内に戻る (実測: https://github.com/bannzai/reply-browser/actions/runs/53235790824 )。余裕を見て 2 秒待つ。
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.github.bannzai.ReplyBrowser", "アプリは前面に残る")
+    }
+
+    /// 「質問が届いたら前面に出す」をオフにしていても、起動していないアプリを owner が Finder の「このアプリケーションで開く」で開いた時は、
+    /// 起動したアプリが前面に出て、そのまま残る。
+    func testWithComingToFrontOffAPageTheOwnerOpensFromFinderWhileTheAppIsNotRunningBringsTheAppToFront() throws {
+        let original = setComesToFrontToggle(isOn: false)
+        addTeardownBlock { self.setComesToFrontToggle(isOn: original) }
+        try openSampleQuestionFromFinder()
+        let app = XCUIApplication()
+        defer { app.terminate() }
+
+        // 前面に残らない時は、起動したアプリが後ろへ戻るまで、実測で長くて 2.7 秒だった。余裕を見て 8 秒待つ。
+        RunLoop.current.run(until: Date().addingTimeInterval(8))
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.github.bannzai.ReplyBrowser", "アプリは前面に残る")
+
+        app.activate()
+        let arrived = app.outlines.staticTexts["通知の既定の時刻をどちらにするか"]
+        XCTAssertTrue(arrived.waitForExistence(timeout: 20), "ページが一覧に並ぶ")
+        // Finder が起動したアプリは、ページの一覧を利用者の保存先に書くため、届いたページを閉じて一覧から消してから終える。
+        arrived.click()
+        app.buttons[AccessibilityID.closeTabButton].click()
+        XCTAssertTrue(arrived.waitForNonExistence(timeout: 10), "閉じたページは一覧から消える")
+    }
+
+    /// 見本の質問のページを、Finder の「このアプリケーションで開く」でこのアプリに渡す。
+    private func openSampleQuestionFromFinder() throws {
+        // テストが書いたページには隔離の印 (com.apple.quarantine) が付き、macOS 15 ではその確認の所で止まってアプリに届かない
+        // (実測: https://github.com/bannzai/reply-browser/actions/runs/53255636488 )。印の付かない、リポジトリに置いた見本のページを使う。
+        guard let fixtures = ProcessInfo.processInfo.environment["FIXTURES_DIR"] else {
+            throw XCTSkip("FIXTURES_DIR が無い (xcodebuild に TEST_RUNNER_FIXTURES_DIR を渡した時だけ実行する)")
+        }
+        let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: fixtures).appendingPathComponent("sample-question.html")])
+        XCTAssertTrue(finder.wait(for: .runningForeground, timeout: 10))
+
+        // メニューバーの並びは、アップルメニュー・Finder・ファイルの順。
+        finder.menuBars.menuBarItems.element(boundBy: 2).click()
+        let openWith = finder.menuItems.matching(NSPredicate(format: "title IN %@", ["Open With", "このアプリケーションで開く"])).firstMatch
+        openWith.hover()
+        // アップルメニューの「最近使った項目」にも同じ名前の項目があるため、「このアプリケーションで開く」の中から探す。
+        let item = openWith.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", "ReplyBrowser")).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 10), "このアプリケーションで開く、の一覧にアプリがある")
+        item.click()
+    }
+
+    /// アプリを起動し、サイドバーの下の「質問が届いたら前面に出す」を isOn にして終了する。既に isOn なら変えない。
+    /// - Returns: 変える前の値。
+    @discardableResult
+    private func setComesToFrontToggle(isOn: Bool) -> Bool {
+        let app = launch(opening: nil)
+        let toggle = app.switches[AccessibilityID.comesToFrontToggle]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 20))
+        let original = toggle.value.map { "\($0)" } == "1"
+        if original != isOn { toggle.click() }
+        XCTAssertEqual(toggle.value.map { "\($0)" }, isOn ? "1" : "0")
+        app.terminate()
+        return original
+    }
+
+    /// 「質問が届いたら前面に出す」をオフにすると、アプリを終了して起動し直してもオフのまま残る。
+    func testTheComesToFrontToggleKeepsTheChoiceAfterRelaunch() throws {
+        // 設定は利用者の設定のファイルに残るため、オンから始め、途中で失敗しても元の値に戻す。
+        let original = setComesToFrontToggle(isOn: true)
+        addTeardownBlock { self.setComesToFrontToggle(isOn: original) }
+        let first = launch(opening: try makePage(title: "Focus time"))
+        let toggle = first.switches[AccessibilityID.comesToFrontToggle]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 20))
+        XCTAssertEqual(toggle.value.map { "\($0)" }, "1")
+        saveScreenshot(first, name: "comes-to-front-on")
+        toggle.click()
+        XCTAssertEqual(toggle.value.map { "\($0)" }, "0")
+        first.terminate()
+
+        let second = launch(opening: nil)
+        let kept = second.switches[AccessibilityID.comesToFrontToggle]
+        XCTAssertTrue(kept.waitForExistence(timeout: 20))
+        XCTAssertEqual(kept.value.map { "\($0)" }, "0")
+
+        saveScreenshot(second, name: "comes-to-front-off")
     }
 
     func testOpenTabsAndDraftsComeBackAfterRelaunch() throws {

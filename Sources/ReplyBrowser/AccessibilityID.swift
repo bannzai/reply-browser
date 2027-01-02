@@ -1,5 +1,7 @@
 /// UI テストが要素を探すための識別子。
 enum AccessibilityID {
+    /// サイドバーの下の、質問が届いた時にアプリを前面に出すかの切り替え。
+    static let comesToFrontToggle = "comesToFrontToggle"
     static let tabList = "tabList"
     static let replyEditor = "replyEditor"
     static let sendButton = "sendButton"
