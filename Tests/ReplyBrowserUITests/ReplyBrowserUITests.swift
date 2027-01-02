@@ -211,6 +211,8 @@ final class ReplyBrowserUITests: XCTestCase {
 
     /// アプリが起動していない時に `open -a <アプリ> <HTML>` で渡したページは、起動したアプリのウインドウに出る (agent が質問のページを開く時と同じ経路)。
     func testAPageOpenedWhileTheAppIsNotRunningIsShownInAWindow() throws {
+        let original = setComesToFrontToggle(isOn: true)
+        addTeardownBlock { self.setComesToFrontToggle(isOn: original) }
         let app = XCUIApplication()
         app.terminate()
         try openWithLaunchServices(
