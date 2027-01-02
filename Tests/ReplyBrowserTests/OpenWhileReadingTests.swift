@@ -313,7 +313,7 @@ final class OpenWhileReadingTests: XCTestCase {
     }
 
     /// 設定を一度も選んでいない時は、オンの時と同じく、届いたページで、最小化したウインドウが画面に戻る。
-    // `-g` で渡すのは、`-g` なしでは macOS がウインドウを戻すことがあり、アプリが戻したかを見分けられないため。
+    // `-g` で渡すのは、`open` がアプリを前面に出す動きを混ぜずに、アプリがウインドウを戻すことだけを見るため。
     func testWithoutAChoiceAnArrivedPageRestoresAMinimizedWindow() throws {
         try XCTSkipIf(
             UserDefaults.standard.persistentDomain(forName: XCTUnwrap(Bundle.main.bundleIdentifier))?[Preference.comesToFrontOnArrival] != nil,
@@ -342,6 +342,39 @@ final class OpenWhileReadingTests: XCTestCase {
 
         XCTAssertEqual(activationCount, 0, stateDescription())
         XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder")
+    }
+
+    /// 前面に出さない設定で `open -g -a` でページが届いた後に、owner がアプリを前面に出すと、そのまま前面に残る。
+    func testWithComingToFrontOffTheOwnerCanBringTheAppToFrontAfterAPageOpenedInTheBackground() throws {
+        setComesToFrontOnArrival(isOn: false)
+        try bringAnotherAppToFront()
+        try openWithLaunchServices(makePage(), inBackground: true)
+        watchForChanges(seconds: AppDelegate.activationDelayLimit + 0.5)
+
+        NSApp.activate(ignoringOtherApps: true)
+        watchForChanges(seconds: 1)
+
+        XCTAssertTrue(NSApp.isActive, stateDescription())
+    }
+
+    /// 前面に出さない設定で、前面になった知らせが遅れている間にページが届き、知らせを受ける前にアプリが前面でなくなった後に、owner が
+    /// アプリを前面に出すと、そのまま前面に残る。
+    func testWithComingToFrontOffTheOwnerCanBringTheAppToFrontAfterTheActivationNoticeNeverCame() throws {
+        setComesToFrontOnArrival(isOn: false)
+        try bringAnotherAppToFront()
+        NSApp.activate(ignoringOtherApps: true)
+        waitUntil("アプリが前面になる") { NSApp.isActive }
+        let delegate = try XCTUnwrap(NSApp.delegate)
+        // 起動した直後と同じ、前面になった知らせをまだ受けていない状態にする。
+        delegate.applicationDidResignActive?(Notification(name: NSApplication.didResignActiveNotification))
+        try delegate.application?(NSApp, open: [makePage()])
+        try bringAnotherAppToFront()
+        watchForChanges(seconds: AppDelegate.activationDelayLimit + 0.5)
+
+        NSApp.activate(ignoringOtherApps: true)
+        watchForChanges(seconds: 1)
+
+        XCTAssertTrue(NSApp.isActive, stateDescription())
     }
 
     /// 前面に出さない設定では、最小化しているウインドウは、ページが届いた後も最小化したままになる。

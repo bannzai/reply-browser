@@ -196,7 +196,7 @@ final class ReplyBrowserUITests: XCTestCase {
 
     /// `open -a <テスト対象のアプリ> <HTML>` を実行し、終わるまで待つ。
     /// - Parameter launchArguments: アプリを起動する時に渡す引数 (`--args` の後ろ)。既定は、agent が質問を送る時と同じ、引数なし。
-    private func openWithLaunchServices(_ page: URL, launchArguments: [String] = []) throws {
+    private func openWithLaunchServices(page: URL, launchArguments: [String] = []) throws {
         let open = Process()
         open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         open.arguments = [
@@ -214,7 +214,7 @@ final class ReplyBrowserUITests: XCTestCase {
         let app = XCUIApplication()
         app.terminate()
         try openWithLaunchServices(
-            makePage(title: "Cold start question"), launchArguments: ["-ReplyBrowserStateDirectory", stateDirectory.path, "-ApplePersistenceIgnoreState", "YES"]
+            page: makePage(title: "Cold start question"), launchArguments: ["-ReplyBrowserStateDirectory", stateDirectory.path, "-ApplePersistenceIgnoreState", "YES"]
         )
         defer { app.terminate() }
 
@@ -232,7 +232,7 @@ final class ReplyBrowserUITests: XCTestCase {
         finder.activate()
         XCTAssertTrue(finder.wait(for: .runningForeground, timeout: 10))
         let app = XCUIApplication()
-        try openWithLaunchServices(makePage(title: "Quiet cold start"))
+        try openWithLaunchServices(page: makePage(title: "Quiet cold start"))
         defer { app.terminate() }
 
         // 起動したアプリが前面に出て後ろへ戻るまでは、実測で長くて 2.7 秒だった。
