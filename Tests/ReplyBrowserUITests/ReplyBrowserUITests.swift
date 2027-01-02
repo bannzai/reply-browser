@@ -215,6 +215,28 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertTrue(app.webViews.buttons["Copy response"].waitForExistence(timeout: 20), "ウインドウにページが出る")
     }
 
+    /// 「質問が届いたら前面に出す」は初めはオンで、オフにすると、アプリを終了して起動し直してもオフのまま残る。
+    func testTheComesToFrontToggleStartsOnAndKeepsTheChoiceAfterRelaunch() throws {
+        let first = launch(opening: try makePage(title: "Focus time"))
+        let toggle = first.switches[AccessibilityID.comesToFrontToggle]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 20))
+        XCTAssertEqual(toggle.value.map { "\($0)" }, "1")
+        toggle.click()
+        XCTAssertEqual(toggle.value.map { "\($0)" }, "0")
+        saveScreenshot(first, name: "comes-to-front-off")
+        first.terminate()
+
+        let second = launch(opening: nil)
+        let kept = second.switches[AccessibilityID.comesToFrontToggle]
+        XCTAssertTrue(kept.waitForExistence(timeout: 20))
+        XCTAssertEqual(kept.value.map { "\($0)" }, "0")
+
+        // 設定は利用者の設定のファイルに残るため、後のテストのために戻す。
+        kept.click()
+        XCTAssertEqual(kept.value.map { "\($0)" }, "1")
+        saveScreenshot(second, name: "comes-to-front-on")
+    }
+
     func testOpenTabsAndDraftsComeBackAfterRelaunch() throws {
         let page = try makePage(title: "Kept question")
         let first = launch(opening: page)

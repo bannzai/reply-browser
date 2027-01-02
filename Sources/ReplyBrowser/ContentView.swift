@@ -86,6 +86,8 @@ struct ContentView: View {
 /// サイドバー: 開いている質問ページの一覧。
 private struct TabListView: View {
     @EnvironmentObject private var model: AppModel
+    /// ページが届いた時に、アプリを前面に出すか。アプリを終了しても残る。
+    @AppStorage(Preference.comesToFrontOnArrival) private var comesToFrontOnArrival = Preference.comesToFrontOnArrivalDefault
 
     var body: some View {
         List(selection: $model.selection) {
@@ -102,12 +104,18 @@ private struct TabListView: View {
         }
         .accessibilityIdentifier(AccessibilityID.tabList)
         .safeAreaInset(edge: .bottom) {
-            Text("質問 \(model.tabs.count) 件")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("質問が届いたら前面に出す", isOn: $comesToFrontOnArrival)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .accessibilityIdentifier(AccessibilityID.comesToFrontToggle)
+                Text("質問 \(model.tabs.count) 件")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.caption)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
     }
 }

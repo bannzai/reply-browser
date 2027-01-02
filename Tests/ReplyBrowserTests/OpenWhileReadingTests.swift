@@ -38,12 +38,21 @@ final class OpenWhileReadingTests: XCTestCase {
         )
         root = FileManager.default.temporaryDirectory.appendingPathComponent("OpenWhileReadingTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        setComesToFrontOnArrival(true)
         let window = try XCTUnwrap(pageWindow(), "質問のウインドウがある")
         if window.isMiniaturized {
             window.deminiaturize(nil)
         }
         window.makeKeyAndOrderFront(nil)
         waitUntil("テストの始まりに、質問のウインドウが画面に出ている") { self.pageWindowIsShown() }
+    }
+
+    /// テストの間だけ、「質問が届いたら前面に出す」の設定を value にする。利用者の設定のファイルには書かない
+    /// (起動時の引数と同じ、プロセスの中だけにある領域に置く。この領域は設定のファイルより先に読まれる)。
+    private func setComesToFrontOnArrival(_ value: Bool) {
+        var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments[Preference.comesToFrontOnArrival] = value
+        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
     }
 
     /// テストが作ったページの置き場所を消す。
@@ -124,11 +133,18 @@ final class OpenWhileReadingTests: XCTestCase {
         XCTAssertTrue(condition(), "\(description)。\(stateDescription())", file: file, line: line)
     }
 
+    /// seconds 秒の間、アプリに届いたイベントを処理し続ける。「変わらないまま」を、遅れて起きる変化を見逃さずに確かめるために使う。
+    private func watchForChanges(seconds: TimeInterval) {
+        let end = Date().addingTimeInterval(seconds)
+        waitUntil("\(seconds) 秒が経つ") { Date() > end }
+    }
+
     /// `open -a <このアプリ> <HTML>` を実行し、起動中のこのアプリにページを開かせて、ページのタブが一覧に並ぶまで待つ。
-    private func openWithLaunchServices(_ page: URL, file: StaticString = #filePath, line: UInt = #line) throws {
+    /// - Parameter inBackground: true なら `-g` を付け、macOS にアプリを前面にさせない。
+    private func openWithLaunchServices(_ page: URL, inBackground: Bool = false, file: StaticString = #filePath, line: UInt = #line) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        process.arguments = ["-a", Bundle.main.bundlePath, page.path]
+        process.arguments = (inBackground ? ["-g"] : []) + ["-a", Bundle.main.bundlePath, page.path]
         try process.run()
         waitUntil("開いたページのタブが一覧に並ぶ", file: file, line: line) {
             self.savedTabs()?.tabs.contains { $0.fileURL.lastPathComponent == page.lastPathComponent } ?? false
@@ -222,6 +238,79 @@ final class OpenWhileReadingTests: XCTestCase {
 
         waitUntil("閉じている時に届いたページのタブが選ばれる") { self.savedTabs()?.selectedFileName == arrived.lastPathComponent }
         waitUntil("閉じていたウインドウが画面に出る") { self.pageWindowIsShown() }
+    }
+
+    /// 前面に出さない設定で、ほかのアプリを使っている時に `open -a` でページが届くと、タブは一覧に並んで選ばれるが、
+    /// 前に使っていたアプリが前面に戻り、そのまま変わらない。
+    func testWithComingToFrontOffTheAppGoesBackBehindTheAppInUse() throws {
+        setComesToFrontOnArrival(false)
+        try bringAnotherAppToFront()
+
+        let arrived = try makePage()
+        try openWithLaunchServices(arrived)
+
+        waitUntil("アプリが前面でなくなる") { !NSApp.isActive }
+        watchForChanges(seconds: 1)
+        XCTAssertFalse(NSApp.isActive, stateDescription())
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder", "前に使っていたアプリが前面にある")
+        XCTAssertEqual(savedTabs()?.selectedFileName, arrived.lastPathComponent, stateDescription())
+        XCTAssertTrue(pageWindowIsShown(), "出ていたウインドウは、消えずに後ろに残る")
+    }
+
+    /// 前面に出さない設定で `open -g -a` でページが届くと、アプリは一瞬も前面にならない。
+    func testWithComingToFrontOffAPageOpenedInTheBackgroundNeverActivatesTheApp() throws {
+        setComesToFrontOnArrival(false)
+        try bringAnotherAppToFront()
+        var activationCount = 0
+        let observer = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in activationCount += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        try openWithLaunchServices(makePage(), inBackground: true)
+        watchForChanges(seconds: 1)
+
+        XCTAssertEqual(activationCount, 0, stateDescription())
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder")
+    }
+
+    /// 前面に出さない設定では、最小化しているウインドウは、ページが届いた後も最小化したままになる。
+    func testWithComingToFrontOffAMinimizedWindowStaysMinimized() throws {
+        setComesToFrontOnArrival(false)
+        try XCTUnwrap(pageWindow()).miniaturize(nil)
+        waitUntil("ウインドウを最小化すると、画面に出ているウインドウが無くなる") { !self.pageWindowIsShown() }
+        try bringAnotherAppToFront()
+
+        try openWithLaunchServices(makePage())
+        watchForChanges(seconds: 2)
+
+        XCTAssertEqual(pageWindow()?.isMiniaturized, true, stateDescription())
+        XCTAssertFalse(NSApp.isActive, stateDescription())
+    }
+
+    /// 前面に出さない設定では、閉じているウインドウは、ページが届いた後も閉じたままになる。
+    func testWithComingToFrontOffAClosedWindowStaysClosed() throws {
+        setComesToFrontOnArrival(false)
+        try XCTUnwrap(pageWindow()).performClose(nil)
+        waitUntil("ウインドウを閉じると、画面に出ているウインドウが無くなる") { !self.pageWindowIsShown() }
+        try bringAnotherAppToFront()
+
+        try openWithLaunchServices(makePage())
+        watchForChanges(seconds: 2)
+
+        XCTAssertFalse(pageWindowIsShown(), stateDescription())
+        XCTAssertFalse(NSApp.isActive, stateDescription())
+    }
+
+    /// 前面に出さない設定でも、owner がページを読んでいる最中に届いたページで、アプリが後ろへ下がらない。
+    func testWithComingToFrontOffTheAppBeingReadStaysInFront() throws {
+        let reading = try startReadingAPage()
+        setComesToFrontOnArrival(false)
+
+        try openWithLaunchServices(makePage())
+        watchForChanges(seconds: 1)
+
+        XCTAssertTrue(NSApp.isActive, stateDescription())
+        XCTAssertTrue(pageWindowIsShown(), stateDescription())
+        XCTAssertEqual(savedTabs()?.selectedFileName, reading.lastPathComponent, stateDescription())
     }
 
     /// 返信欄で日本語を変換している最中 (確定していない文字がある時) にページが届いても、確定していない文字は消えず、

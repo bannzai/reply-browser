@@ -10,6 +10,15 @@ enum LaunchOption {
     static let openFile = "ReplyBrowserOpenFile"
 }
 
+/// アプリの設定の、UserDefaults のキーと既定値。キーの名前は、アプリの外 (ページを開く側) が `defaults read` で読むため README にも書く。
+enum Preference {
+    /// ページが届いた時に、アプリを前面に出すか (Bool)。
+    static let comesToFrontOnArrival = "ComesToFrontOnArrival"
+    /// `comesToFrontOnArrival` を owner が選んでいない時の値。
+    // この設定を持たない版と同じ動き (届いたページを前面に出す) を、切り替えるまで変えないため。
+    static let comesToFrontOnArrivalDefault = true
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model: AppModel = {
@@ -23,6 +32,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return AppModel(stateDirectory: directory)
     }()
+
+    /// このアプリの前に前面にあったアプリ。ページと一緒に前面に出されたアプリを、後ろへ戻す時の戻り先。
+    private var previousApplication: NSRunningApplication?
+
+    /// 設定の既定値を登録し、前面にあるほかのアプリを覚え始める。
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: [Preference.comesToFrontOnArrival: Preference.comesToFrontOnArrivalDefault])
+        if let frontmost = NSWorkspace.shared.frontmostApplication, frontmost != .current {
+            previousApplication = frontmost
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(anyApplicationDidActivate), name: NSWorkspace.didActivateApplicationNotification, object: nil
+        )
+    }
+
+    /// ほかのアプリが前面になった時に、そのアプリを覚える。
+    @objc private func anyApplicationDidActivate(_ notification: Notification) {
+        guard let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, activated != .current else { return }
+        previousApplication = activated
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let path = UserDefaults.standard.string(forKey: LaunchOption.openFile) {
@@ -94,17 +123,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `open -a ReplyBrowser <HTML>` と Finder の「このアプリケーションで開く」で渡されたファイルを開く。
     /// owner がページを読んでいる最中 (`ownerIsReading`) に届いたページは、一覧に足すだけで、表示しているページもウインドウも変えない。
     /// 質問のウインドウを最小化している時・閉じている時は、ウインドウを画面に出す。
+    /// 設定 `Preference.comesToFrontOnArrival` が false の時は、アプリもウインドウも前に出さず、`open -a` が前に出した分を元へ戻す。
     func application(_ application: NSApplication, open urls: [URL]) {
         let pageWindow = application.windows.first(where: Self.isPageWindow)
+        let arrivedAt = Date()
         let keepingSelection = Self.ownerIsReading(
             activeSince: activeSince,
             windowRestoredAt: windowRestoredAt,
             // 質問のウインドウがまだ無い時は、読んでいるページが画面に無いため、出ていないものとして扱う。
             pageWindowIsShown: !windowIsMinimized && pageWindow.map { $0.isVisible && !$0.isMiniaturized } ?? false,
-            now: Date()
+            now: arrivedAt
         )
         for url in urls where url.isFileURL {
             model.open(url, keepingSelection: keepingSelection)
+        }
+        guard UserDefaults.standard.bool(forKey: Preference.comesToFrontOnArrival) else {
+            undoComingToFront(pageWindow: pageWindow, arrivedAt: arrivedAt)
+            return
         }
         if let pageWindow, pageWindow.isMiniaturized {
             pageWindow.deminiaturize(nil)
@@ -112,6 +147,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             pageWindow.makeKeyAndOrderFront(nil)
         }
         application.activate(ignoringOtherApps: true)
+    }
+
+    /// ページを渡した `open -a` が、ページより先に画面へ戻したウインドウを最小化し直し、前面にしたアプリを、前に使っていたアプリの後ろへ戻す。
+    /// `arrivedAt` の直前 (`arrivalGrace` 秒以内) に起きた変化だけを戻し、owner が前から前面に出していたアプリとウインドウは変えない。
+    private func undoComingToFront(pageWindow: NSWindow?, arrivedAt: Date) {
+        if let windowRestoredAt, arrivedAt.timeIntervalSince(windowRestoredAt) < Self.arrivalGrace {
+            pageWindow?.miniaturize(nil)
+        }
+        guard let activeSince, arrivedAt.timeIntervalSince(activeSince) < Self.arrivalGrace, let previousApplication else { return }
+        if let pageWindow, pageWindow.isVisible {
+            pageWindow.orderBack(nil)
+        }
+        // macOS 14 からは、前面のアプリが譲らないと、ほかのアプリの activate が通らないことがある
+        NSApp.yieldActivation(to: previousApplication)
+        previousApplication.activate()
     }
 
     /// window が質問のウインドウか。最小化している時・閉じている時も true を返す。
