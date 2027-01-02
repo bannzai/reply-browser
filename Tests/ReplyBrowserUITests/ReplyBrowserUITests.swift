@@ -194,20 +194,28 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertEqual(files(in: directory, containing: ".closed-").count, 1)
     }
 
-    /// アプリが起動していない時に `open -a <アプリ> <HTML>` で渡したページは、起動したアプリのウインドウに出る (agent が質問のページを開く時と同じ経路)。
-    func testAPageOpenedWhileTheAppIsNotRunningIsShownInAWindow() throws {
-        let app = XCUIApplication()
-        app.terminate()
+    /// `open -a <テスト対象のアプリ> <HTML>` を実行し、終わるまで待つ。
+    /// - Parameter launchArguments: アプリを起動する時に渡す引数 (`--args` の後ろ)。既定は、agent が質問を送る時と同じ、引数なし。
+    private func openWithLaunchServices(_ page: URL, launchArguments: [String] = []) throws {
         let open = Process()
         open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         open.arguments = [
             "-a", Bundle(for: Self.self).bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
                 .deletingLastPathComponent().appendingPathComponent("ReplyBrowser.app").path,
-            try makePage(title: "Cold start question").path, "--args", "-ReplyBrowserStateDirectory", stateDirectory.path, "-ApplePersistenceIgnoreState", "YES",
-        ]
+            page.path,
+        ] + (launchArguments.isEmpty ? [] : ["--args"] + launchArguments)
         try open.run()
         open.waitUntilExit()
         XCTAssertEqual(open.terminationStatus, 0)
+    }
+
+    /// アプリが起動していない時に `open -a <アプリ> <HTML>` で渡したページは、起動したアプリのウインドウに出る (agent が質問のページを開く時と同じ経路)。
+    func testAPageOpenedWhileTheAppIsNotRunningIsShownInAWindow() throws {
+        let app = XCUIApplication()
+        app.terminate()
+        try openWithLaunchServices(
+            makePage(title: "Cold start question"), launchArguments: ["-ReplyBrowserStateDirectory", stateDirectory.path, "-ApplePersistenceIgnoreState", "YES"]
+        )
         defer { app.terminate() }
 
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "open がアプリを起動して前面に出す")
@@ -224,27 +232,19 @@ final class ReplyBrowserUITests: XCTestCase {
         finder.activate()
         XCTAssertTrue(finder.wait(for: .runningForeground, timeout: 10))
         let app = XCUIApplication()
-        let open = Process()
-        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        open.arguments = [
-            "-a", Bundle(for: Self.self).bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-                .deletingLastPathComponent().appendingPathComponent("ReplyBrowser.app").path,
-            try makePage(title: "Quiet cold start").path,
-        ]
-        try open.run()
-        open.waitUntilExit()
-        XCTAssertEqual(open.terminationStatus, 0)
+        try openWithLaunchServices(makePage(title: "Quiet cold start"))
         defer { app.terminate() }
 
         // 起動したアプリが前面に出て後ろへ戻るまでは、実測で長くて 2.7 秒だった。
         // XCUIApplication の state は、テストが起動していないアプリでは .notRunning のままになることがあるため、macOS の一覧で見る
         // (実測: https://github.com/bannzai/reply-browser/actions/runs/53243703688 )。一覧は run loop が回っている間に更新される。
+        let bundleIdentifier = "com.github.bannzai.ReplyBrowser"
         RunLoop.current.run(until: Date().addingTimeInterval(8))
-        XCTAssertFalse(NSRunningApplication.runningApplications(withBundleIdentifier: "com.github.bannzai.ReplyBrowser").isEmpty, "アプリは起動している")
+        XCTAssertFalse(NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).isEmpty, "アプリは起動している")
         // アプリが隠れた後に何を前面にするかは macOS が決める。GitHub Actions の macOS 15 では、Finder でなく loginwindow が前面になる機械があり、
         // その機械では 6 回とも loginwindow だった (実測: https://github.com/bannzai/reply-browser/actions/runs/53247559258 )。
         // そのため、前面のアプリの名前ではなく、このアプリが前面に無いことを見る。
-        XCTAssertNotEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.github.bannzai.ReplyBrowser", "アプリは前面に残らない")
+        XCTAssertNotEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, bundleIdentifier, "アプリは前面に残らない")
 
         app.activate()
         let arrived = app.outlines.staticTexts["Quiet cold start"]

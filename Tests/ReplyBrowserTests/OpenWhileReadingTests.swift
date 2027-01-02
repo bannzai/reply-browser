@@ -26,7 +26,7 @@ final class OpenWhileReadingTests: XCTestCase {
     private var stateDirectory: URL!
 
     /// テストが作るページの置き場所を作り、質問のウインドウが画面に出ている状態にする (前のテストがウインドウを最小化したままで
-    /// 終わっていても、出ている状態から始める)。タブの保存先がテスト用に差し替わっていなければ、テストを始めずに失敗にする
+    /// 終わっていても、出ている状態から始める)。「質問が届いたら前面に出す」はオンにする。タブの保存先がテスト用に差し替わっていなければ、テストを始めずに失敗にする
     /// (このテストはアプリのプロセスの中で動くため、差し替わっていないと、開いたタブを利用者の保存先に書く)。
     override func setUpWithError() throws {
         stateDirectory = URL(
@@ -272,6 +272,28 @@ final class OpenWhileReadingTests: XCTestCase {
         watchForChanges(seconds: 1)
 
         XCTAssertFalse(NSApp.isActive, stateDescription())
+        XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder", "前に使っていたアプリが前面にある")
+    }
+
+    /// 前面に出さない設定では、アプリが既に前面にあり、その知らせだけが遅れている間にページが続けて 2 件届いた時も、知らせが届くと、
+    /// アプリは前に使っていたアプリの後ろへ戻る (起動していないアプリに `open -a` でページが渡された時の順)。
+    func testWithComingToFrontOffTheAppGoesBackWhenTheActivationNoticeComesLongAfterThePages() throws {
+        setComesToFrontOnArrival(isOn: false)
+        try bringAnotherAppToFront()
+        NSApp.activate(ignoringOtherApps: true)
+        waitUntil("アプリが前面になる") { NSApp.isActive }
+        let delegate = try XCTUnwrap(NSApp.delegate)
+        // 起動した直後と同じ、前面になった知らせをまだ受けていない状態にする。
+        delegate.applicationDidResignActive?(Notification(name: NSApplication.didResignActiveNotification))
+
+        try delegate.application?(NSApp, open: [makePage()])
+        try delegate.application?(NSApp, open: [makePage()])
+        watchForChanges(seconds: AppDelegate.activationDelayLimit + 0.2)
+        XCTAssertTrue(NSApp.isActive, "知らせを受けるまでは動かない。\(stateDescription())")
+        delegate.applicationDidBecomeActive?(Notification(name: NSApplication.didBecomeActiveNotification))
+
+        waitUntil("アプリが後ろへ戻る") { !NSApp.isActive }
+        watchForChanges(seconds: 1)
         XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder", "前に使っていたアプリが前面にある")
     }
 

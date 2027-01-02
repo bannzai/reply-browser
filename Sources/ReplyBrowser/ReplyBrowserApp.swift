@@ -91,15 +91,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// アプリが前面になった時刻。前面でない間は nil。
     private var activeSince: Date?
 
-    /// アプリが前面になった時刻を覚える。
+    /// 設定 `Preference.comesToFrontOnArrival` が false の時に、アプリが既に前面にあるのに、その知らせ (applicationDidBecomeActive) がまだ
+    /// 届いていない間にページを受け取ると true。その知らせを受けるか、アプリが前面でなくなると false に戻る。
+    // 起動していないアプリに `open -a` でページが渡されるとこの順になり、知らせはページから GitHub Actions の macOS 15 で 0.1〜0.6 秒遅れた
+    // (https://github.com/bannzai/reply-browser/actions/runs/53247108584 )。
+    private var quietArrivalPrecedesActivationNotice = false
+
+    /// アプリが前面になった時刻を覚える。届いたページと一緒に前面になっていれば、前に使っていたアプリの後ろへ戻すか、隠す。
     func applicationDidBecomeActive(_ notification: Notification) {
-        activeSince = activeSince ?? Date()
+        activeSince = Date()
         goBackIfArrivalBroughtToFront()
+        quietArrivalPrecedesActivationNotice = false
     }
 
     /// アプリが前面でなくなったことを覚える。
     func applicationDidResignActive(_ notification: Notification) {
         activeSince = nil
+        quietArrivalPrecedesActivationNotice = false
     }
 
     /// 質問のウインドウを最小化している間は true。
@@ -141,13 +149,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard UserDefaults.standard.bool(forKey: Preference.comesToFrontOnArrival) else {
             quietArrivalAt = arrivedAt
             if activeSince == nil, application.isActive {
-                // 起動していないアプリに `open -a` でページが渡されると、前面になった知らせ (applicationDidBecomeActive) は、既に前面にあるアプリへ
-                // ページの後に届く。届くまでの時間は決まっておらず、GitHub Actions の macOS 15 で 0.1〜0.6 秒だった
-                // (https://github.com/bannzai/reply-browser/actions/runs/53247108584 )。後ろへ戻すのは、その知らせを受けた時にする。
-                activeSince = arrivedAt
-            } else {
-                goBackIfArrivalBroughtToFront()
+                quietArrivalPrecedesActivationNotice = true
             }
+            goBackIfArrivalBroughtToFront()
             return
         }
         if let pageWindow, pageWindow.isMiniaturized {
@@ -168,7 +172,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // macOS で 150 回測ると、5 回はページが先に届いた (https://github.com/bannzai/reply-browser/actions/runs/53238718387 )。
     private func goBackIfArrivalBroughtToFront() {
         guard let quietArrivalAt, let activeSince,
-              Self.arrivalBroughtToFront(activeSince: activeSince, arrivedAt: quietArrivalAt) else { return }
+              quietArrivalPrecedesActivationNotice || Self.arrivalBroughtToFront(activeSince: activeSince, arrivedAt: quietArrivalAt)
+        else { return }
         self.quietArrivalAt = nil
         guard let previousApplication else {
             // 起動していないアプリに `open -a` でページが渡されると、起動した時には既に前面にあり、前に使っていたアプリが分からない
