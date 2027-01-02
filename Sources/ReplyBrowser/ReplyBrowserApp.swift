@@ -151,21 +151,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         application.activate(ignoringOtherApps: true)
     }
 
-    /// 設定 `Preference.comesToFrontOnArrival` が false の時に、最後にページを受け取った時刻。受け取ったことが無ければ nil。
+    /// 設定 `Preference.comesToFrontOnArrival` が false の時に、最後にページを受け取った時刻。受け取ったことが無い時と、そのページと一緒に
+    /// 前面になったアプリを後ろへ戻した後は nil。
     private var quietArrivalAt: Date?
 
     /// 設定 `Preference.comesToFrontOnArrival` が false の時に届いたページと一緒にアプリが前面になっていれば、前に使っていたアプリの後ろへ戻す。
-    /// owner が前から前面に出していたアプリは変えない。
+    /// 前に使っていたアプリが分からない時は、アプリを隠す。owner が前から前面に出していたアプリは変えない。
     // ページを受け取った時と、前面になった知らせを受けた時の両方で呼ぶ。`open -a` の後にこの 2 つが届く順は決まっておらず、GitHub Actions の
     // macOS で 150 回測ると、5 回はページが先に届いた (https://github.com/bannzai/reply-browser/actions/runs/53238718387 )。
     private func goBackIfArrivalBroughtToFront() {
-        guard let quietArrivalAt, let activeSince, let previousApplication,
+        guard let quietArrivalAt, let activeSince,
               Self.arrivalBroughtToFront(activeSince: activeSince, arrivedAt: quietArrivalAt) else { return }
         self.quietArrivalAt = nil
+        guard let previousApplication else {
+            // 起動していないアプリに `open -a` でページが渡されると、起動した時には既に前面にあり、前に使っていたアプリが分からない
+            // (実測: https://github.com/bannzai/reply-browser/actions/runs/53242020069 )。アプリを隠すと、macOS が前のアプリを前面に戻す。
+            NSApp.hide(nil)
+            return
+        }
         if let pageWindow = NSApp.windows.first(where: Self.isPageWindow), pageWindow.isVisible {
             pageWindow.orderBack(nil)
         }
-        // macOS 14 からは、前面のアプリが譲らないと、ほかのアプリの activate が通らないことがある
+        // macOS 14 からの activate は要求で、前面のアプリが先に譲ると通りやすくなる
+        // (https://developer.apple.com/documentation/appkit/nsapplication/yieldactivation(to:) )。
         NSApp.yieldActivation(to: previousApplication)
         previousApplication.activate()
     }
@@ -197,8 +205,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// アプリが前面になってから、または最小化したウインドウが画面に戻ってから、この秒数が経つまでは、owner が読んでいる最中とみなさない。
-    // `open -a` は、ページを渡すのと一緒にアプリを前面にし、最小化したウインドウを画面に戻す。macOS はそれらをページより先に行うため、
-    // ほかのアプリを使っていた時・ウインドウを最小化していた時に届いたページでも、受け取った時点でアプリは前面にあり、ウインドウは
+    /// アプリが前面になったのとページが届いたのの差がこの秒数より短い時は、先後を問わず、同じ `open -a` によるものとみなす。
+    // `open -a` は、ページを渡すのと一緒にアプリを前面にし、最小化したウインドウを画面に戻す。多くの回では、それらがページより先に
+    // 起き、ほかのアプリを使っていた時・ウインドウを最小化していた時に届いたページでも、受け取った時点でアプリは前面にあり、ウインドウは
     // 画面に出ている (GitHub Actions の macOS で測ると、前面になってから 0.07〜0.12 秒後にページが届いた。
     // https://github.com/bannzai/reply-browser/actions/runs/49424478530 )。その直後に届いたページは、そのページを渡した `open -a` が
     // 前面にした・画面に戻したものとして扱う。

@@ -215,6 +215,46 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertTrue(app.webViews.buttons["Copy response"].waitForExistence(timeout: 20), "ウインドウにページが出る")
     }
 
+    /// 「質問が届いたら前面に出す」をオフにしている時は、起動していないアプリへ `open -a` で渡したページで、起動したアプリが前面に残らない。
+    /// ページは一覧に並んでいて、アプリを前面に出すと見える。
+    func testWithComingToFrontOffAPageOpenedWhileTheAppIsNotRunningDoesNotStayInFront() throws {
+        addTeardownBlock { self.setComesToFrontToggle(isOn: true) }
+        setComesToFrontToggle(isOn: false)
+        let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
+        finder.activate()
+        XCTAssertTrue(finder.wait(for: .runningForeground, timeout: 10))
+        let app = XCUIApplication()
+        let open = Process()
+        open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        open.arguments = [
+            "-a", Bundle(for: Self.self).bundleURL.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("ReplyBrowser.app").path,
+            try makePage(title: "Quiet cold start").path,
+        ]
+        try open.run()
+        open.waitUntilExit()
+        XCTAssertEqual(open.terminationStatus, 0)
+        defer { app.terminate() }
+
+        // 起動したアプリが前面に出て後ろへ戻るまでは、実測で長くて 2.7 秒だった。
+        Thread.sleep(forTimeInterval: 8)
+        XCTAssertEqual(app.state, .runningBackground, "起動したアプリは動いているが、前面に無い")
+        XCTAssertEqual(finder.state, .runningForeground, "前に使っていたアプリが前面にある")
+
+        app.activate()
+        XCTAssertTrue(app.outlines.staticTexts["Quiet cold start"].waitForExistence(timeout: 20), "前面に出すと、届いたページが一覧にある")
+    }
+
+    /// アプリを起動し、サイドバーの下の「質問が届いたら前面に出す」を isOn にして終了する。既に isOn なら変えない。
+    private func setComesToFrontToggle(isOn: Bool) {
+        let app = launch(opening: nil)
+        let toggle = app.switches[AccessibilityID.comesToFrontToggle]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 20))
+        if toggle.value.map({ "\($0)" }) != (isOn ? "1" : "0") { toggle.click() }
+        XCTAssertEqual(toggle.value.map { "\($0)" }, isOn ? "1" : "0")
+        app.terminate()
+    }
+
     /// 「質問が届いたら前面に出す」は初めはオンで、オフにすると、アプリを終了して起動し直してもオフのまま残る。
     func testTheComesToFrontToggleStartsOnAndKeepsTheChoiceAfterRelaunch() throws {
         let first = launch(opening: try makePage(title: "Focus time"))
@@ -222,6 +262,8 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout: 20))
         XCTAssertEqual(toggle.value.map { "\($0)" }, "1")
         saveScreenshot(first, name: "comes-to-front-on")
+        // 設定は利用者の設定のファイルに残るため、途中で失敗しても戻す。
+        addTeardownBlock { self.setComesToFrontToggle(isOn: true) }
         toggle.click()
         XCTAssertEqual(toggle.value.map { "\($0)" }, "0")
         first.terminate()
@@ -232,10 +274,6 @@ final class ReplyBrowserUITests: XCTestCase {
         XCTAssertEqual(kept.value.map { "\($0)" }, "0")
 
         saveScreenshot(second, name: "comes-to-front-off")
-
-        // 設定は利用者の設定のファイルに残るため、後のテストのために戻す。
-        kept.click()
-        XCTAssertEqual(kept.value.map { "\($0)" }, "1")
     }
 
     func testOpenTabsAndDraftsComeBackAfterRelaunch() throws {

@@ -38,7 +38,7 @@ final class OpenWhileReadingTests: XCTestCase {
         )
         root = FileManager.default.temporaryDirectory.appendingPathComponent("OpenWhileReadingTests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        setComesToFrontOnArrival(true)
+        setComesToFrontOnArrival(isOn: true)
         let window = try XCTUnwrap(pageWindow(), "質問のウインドウがある")
         if window.isMiniaturized {
             window.deminiaturize(nil)
@@ -47,11 +47,11 @@ final class OpenWhileReadingTests: XCTestCase {
         waitUntil("テストの始まりに、質問のウインドウが画面に出ている") { self.pageWindowIsShown() }
     }
 
-    /// テストの間だけ、「質問が届いたら前面に出す」の設定を value にする。利用者の設定のファイルには書かない
+    /// テストの間だけ、「質問が届いたら前面に出す」の設定を isOn にする。nil なら、owner が一度も選んでいない状態にする。利用者の設定のファイルには書かない
     /// (起動時の引数と同じ、プロセスの中だけにある領域に置く。この領域は設定のファイルより先に読まれる)。
-    private func setComesToFrontOnArrival(_ value: Bool) {
+    private func setComesToFrontOnArrival(isOn: Bool?) {
         var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
-        arguments[Preference.comesToFrontOnArrival] = value
+        arguments[Preference.comesToFrontOnArrival] = isOn
         UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
     }
 
@@ -140,7 +140,7 @@ final class OpenWhileReadingTests: XCTestCase {
     }
 
     /// `open -a <このアプリ> <HTML>` を実行し、起動中のこのアプリにページを開かせて、ページのタブが一覧に並ぶまで待つ。
-    /// - Parameter inBackground: true なら `-g` を付け、macOS にアプリを前面にさせない。
+    /// - Parameter inBackground: true なら `-g` を付け、macOS にアプリを前面にさせない。既定は、agent が質問を送る時と同じ、`-g` なし。
     private func openWithLaunchServices(_ page: URL, inBackground: Bool = false, file: StaticString = #filePath, line: UInt = #line) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -243,7 +243,7 @@ final class OpenWhileReadingTests: XCTestCase {
     /// 前面に出さない設定で、ほかのアプリを使っている時に `open -a` でページが届くと、タブは一覧に並んで選ばれるが、
     /// 前に使っていたアプリが前面に戻り、そのまま変わらない。
     func testWithComingToFrontOffTheAppGoesBackBehindTheAppInUse() throws {
-        setComesToFrontOnArrival(false)
+        setComesToFrontOnArrival(isOn: false)
         try bringAnotherAppToFront()
 
         let arrived = try makePage()
@@ -259,7 +259,7 @@ final class OpenWhileReadingTests: XCTestCase {
 
     /// 前面に出さない設定では、ページが、アプリが前面になるより先に届いた時も、アプリは前に使っていたアプリの後ろへ戻る。
     func testWithComingToFrontOffTheAppGoesBackWhenThePageArrivesBeforeTheActivation() throws {
-        setComesToFrontOnArrival(false)
+        setComesToFrontOnArrival(isOn: false)
         try bringAnotherAppToFront()
         var activationCount = 0
         let observer = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in activationCount += 1 }
@@ -275,9 +275,40 @@ final class OpenWhileReadingTests: XCTestCase {
         XCTAssertEqual(NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder", "前に使っていたアプリが前面にある")
     }
 
+    /// 前面に出さない設定で、届いたページと一緒に前面になったアプリを後ろへ戻した直後に、owner がアプリを前面に出すと、そのまま前面に残る。
+    func testWithComingToFrontOffTheOwnerCanBringTheAppToFrontRightAfterItWentBack() throws {
+        setComesToFrontOnArrival(isOn: false)
+        try bringAnotherAppToFront()
+        NSApp.activate(ignoringOtherApps: true)
+        waitUntil("アプリが前面になる") { NSApp.isActive }
+        try XCTUnwrap(NSApp.delegate).application?(NSApp, open: [makePage()])
+        waitUntil("アプリが後ろへ戻る") { !NSApp.isActive }
+
+        NSApp.activate(ignoringOtherApps: true)
+        watchForChanges(seconds: 1)
+
+        XCTAssertTrue(NSApp.isActive, stateDescription())
+    }
+
+    /// 設定を一度も選んでいない時は、届いたページで、最小化したウインドウが画面に戻り、アプリが前面に出る。
+    func testWithoutAChoiceAnArrivedPageBringsTheAppToFront() throws {
+        try XCTSkipIf(
+            UserDefaults.standard.persistentDomain(forName: XCTUnwrap(Bundle.main.bundleIdentifier))?[Preference.comesToFrontOnArrival] != nil,
+            "この Mac の利用者が設定を選んでいるため、選んでいない状態を作れない"
+        )
+        setComesToFrontOnArrival(isOn: nil)
+        try XCTUnwrap(pageWindow()).miniaturize(nil)
+        waitUntil("ウインドウを最小化すると、画面に出ているウインドウが無くなる") { !self.pageWindowIsShown() }
+        try bringAnotherAppToFront()
+
+        try openWithLaunchServices(makePage(), inBackground: true)
+
+        waitUntil("ウインドウが画面に戻り、アプリが前面に出る") { self.pageWindowIsShown() && NSApp.isActive }
+    }
+
     /// 前面に出さない設定で `open -g -a` でページが届くと、アプリは一瞬も前面にならない。
     func testWithComingToFrontOffAPageOpenedInTheBackgroundNeverActivatesTheApp() throws {
-        setComesToFrontOnArrival(false)
+        setComesToFrontOnArrival(isOn: false)
         try bringAnotherAppToFront()
         var activationCount = 0
         let observer = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: nil) { _ in activationCount += 1 }
@@ -292,7 +323,7 @@ final class OpenWhileReadingTests: XCTestCase {
 
     /// 前面に出さない設定では、最小化しているウインドウは、ページが届いた後も最小化したままになる。
     func testWithComingToFrontOffAMinimizedWindowStaysMinimized() throws {
-        setComesToFrontOnArrival(false)
+        setComesToFrontOnArrival(isOn: false)
         try XCTUnwrap(pageWindow()).miniaturize(nil)
         waitUntil("ウインドウを最小化すると、画面に出ているウインドウが無くなる") { !self.pageWindowIsShown() }
         try bringAnotherAppToFront()
@@ -307,7 +338,7 @@ final class OpenWhileReadingTests: XCTestCase {
     /// 前面に出さない設定では、アプリが前面のままウインドウだけを最小化している時も、ページが届いた後に最小化したままになる。
     func testWithComingToFrontOffAWindowMinimizedInTheFrontAppStaysMinimized() throws {
         _ = try startReadingAPage()
-        setComesToFrontOnArrival(false)
+        setComesToFrontOnArrival(isOn: false)
         try XCTUnwrap(pageWindow()).miniaturize(nil)
         waitUntil("ウインドウを最小化すると、画面に出ているウインドウが無くなる") { !self.pageWindowIsShown() }
 
@@ -319,7 +350,7 @@ final class OpenWhileReadingTests: XCTestCase {
 
     /// 前面に出さない設定では、閉じているウインドウは、ページが届いた後も閉じたままになる。
     func testWithComingToFrontOffAClosedWindowStaysClosed() throws {
-        setComesToFrontOnArrival(false)
+        setComesToFrontOnArrival(isOn: false)
         try XCTUnwrap(pageWindow()).performClose(nil)
         waitUntil("ウインドウを閉じると、画面に出ているウインドウが無くなる") { !self.pageWindowIsShown() }
         try bringAnotherAppToFront()
@@ -334,7 +365,7 @@ final class OpenWhileReadingTests: XCTestCase {
     /// 前面に出さない設定でも、owner がページを読んでいる最中に届いたページで、アプリが後ろへ下がらない。
     func testWithComingToFrontOffTheAppBeingReadStaysInFront() throws {
         let reading = try startReadingAPage()
-        setComesToFrontOnArrival(false)
+        setComesToFrontOnArrival(isOn: false)
 
         try openWithLaunchServices(makePage())
         watchForChanges(seconds: 1)
